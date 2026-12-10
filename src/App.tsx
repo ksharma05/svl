@@ -9,7 +9,7 @@ import {
   CheckCircle2,
   Clock,
   Search,
-  // ExternalLink,
+  ExternalLink,
   Share2,
   RefreshCw,
   Building2,
@@ -23,7 +23,8 @@ import {
   Plus,
   X,
   Lock,
-  Layers
+  Layers,
+  UploadCloud
 } from 'lucide-react';
 
 // ============================================================================
@@ -379,9 +380,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   apiUrl: '',
   apiPin: 'SVL2026',
   bankAccountName: 'SHREE VINAYAK LOGISTIC',
-  bankBranch: 'State Bank of India, Ajmer Main Branch',
-  bankAccountNo: '41098273645',
-  bankIfsc: 'SBIN0000602'
+  bankBranch: 'HDFC, BK KAUL NAGAR',
+  bankAccountNo: '50200126535101',
+  bankIfsc: 'HDFC0008624'
 };
 
 const NAV_TABS: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -465,10 +466,11 @@ export default function App() {
   );
   const showToast = (type: 'success' | 'error' | 'info', message: string) => {
     setToast({ type, message });
-    setTimeout(() => setToast(null), 4500);
+    setTimeout(() => setToast(null), 5000);
   };
 
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isPushingLocal, setIsPushingLocal] = useState(false);
 
   // ==========================================================================
   // TAB 1: LOG TRIP FORM STATE (NO BILL # ASSIGNED HERE)
@@ -741,9 +743,39 @@ export default function App() {
   // ==========================================================================
   // API SYNC & ACTIONS
   // ==========================================================================
+  const postToAppsScript = async (payload: Record<string, any>) => {
+    if (!settings.apiUrl.trim()) {
+      throw new Error('Web App URL is not configured in Settings.');
+    }
+    const res = await fetch(settings.apiUrl.trim(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        ...payload,
+        key: settings.apiPin.trim(),
+        apiKey: settings.apiPin.trim()
+      })
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} (${res.statusText || 'Request failed'})`);
+    }
+    const text = await res.text();
+    let data: any;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error('Invalid response from Apps Script. Check Web App deployment permissions.');
+    }
+    if (data.status === 'error') {
+      throw new Error(data.message || 'Apps Script returned an error.');
+    }
+    return data;
+  };
+
   const syncFromGoogleSheet = async () => {
     if (!settings.apiUrl.trim()) {
-      showToast('info', 'Enter your Apps Script Web App URL in Settings first.');
+      showToast('info', 'Set your Apps Script Web App URL in Settings first.');
+      setActiveTab('settings');
       return;
     }
     setIsSyncing(true);
@@ -756,6 +788,9 @@ export default function App() {
       }
 
       const res = await fetch(url.toString(), { method: 'GET' });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} (${res.statusText || 'Fetch failed'})`);
+      }
       const data = await res.json();
 
       if (data.status === 'error') throw new Error(data.message || 'API error');
@@ -770,11 +805,119 @@ export default function App() {
         const firstBill = incomingTrips.find((t: TripEntry) => t.billNo);
         if (firstBill) setActiveInvoiceBillNo(firstBill.billNo);
       }
-      showToast('success', 'Synced latest clients and trips from Google Sheet!');
+      showToast('success', 'Synced to Google Sheet: latest clients & trips loaded!');
     } catch (err: any) {
-      showToast('error', `Sync failed: ${err.message || 'Check Web App URL & PIN'}`);
+      showToast('error', `Google Sheet sync error: ${err.message || 'Check Web App URL & PIN'}`);
     } finally {
       setIsSyncing(false);
+    }
+  };
+
+  // Push all locally stored clients, trips, and consolidated bills to Google Sheet
+  const pushLocalDataToSheet = async () => {
+    if (!settings.apiUrl.trim()) {
+      showToast('error', 'Set your Apps Script Web App URL in Settings first.');
+      setActiveTab('settings');
+      return;
+    }
+
+    setIsPushingLocal(true);
+    let syncedClientsCount = 0;
+    let syncedTripsCount = 0;
+
+    try {
+      // 1. Fetch remote state to avoid duplicating existing clients/trips
+      const url = new URL(settings.apiUrl.trim());
+      url.searchParams.set('action', 'getData');
+      if (settings.apiPin.trim()) {
+        url.searchParams.set('key', settings.apiPin.trim());
+        url.searchParams.set('apiKey', settings.apiPin.trim());
+      }
+      const getRes = await fetch(url.toString(), { method: 'GET' });
+      if (!getRes.ok) throw new Error(`HTTP ${getRes.status} while checking Google Sheet`);
+      const remoteData = await getRes.json();
+      if (remoteData.status === 'error') throw new Error(remoteData.message);
+
+      const remoteClientNames = new Set(
+        (remoteData.clients || []).map((c: Client) => c.name.trim().toLowerCase())
+      );
+      const remoteTrips: TripEntry[] = remoteData.trips || remoteData.invoices || [];
+
+      // 2. Push any local-only clients
+      for (const client of clients) {
+        if (!remoteClientNames.has(client.name.trim().toLowerCase())) {
+          await postToAppsScript({
+            action: 'addClient',
+            client
+          });
+          syncedClientsCount++;
+        }
+      }
+
+      // 3. Push any local-only trips (not yet assigned a sheetRow or missing on remote)
+      const updatedTrips = [...trips];
+      for (let i = 0; i < updatedTrips.length; i++) {
+        const localTrip = updatedTrips[i];
+        const existsRemotely =
+          Boolean(localTrip.sheetRow) ||
+          remoteTrips.some(
+            (rt) =>
+              rt.clientName.trim().toLowerCase() === localTrip.clientName.trim().toLowerCase() &&
+              rt.biltyNo.trim() === localTrip.biltyNo.trim() &&
+              rt.tripDate.trim() === localTrip.tripDate.trim()
+          );
+
+        if (!existsRemotely) {
+          const addRes = await postToAppsScript({
+            action: 'addTrip',
+            trip: localTrip
+          });
+          if (addRes.sheetRow) {
+            updatedTrips[i] = { ...localTrip, sheetRow: addRes.sheetRow };
+          }
+          syncedTripsCount++;
+        }
+      }
+
+      // 4. For any locally billed trips whose Bill # isn't linked on remote yet, trigger consolidated upsert
+      const localBillsMap = new Map<string, TripEntry[]>();
+      updatedTrips.forEach((t) => {
+        if (!t.billNo) return;
+        const arr = localBillsMap.get(t.billNo) || [];
+        arr.push(t);
+        localBillsMap.set(t.billNo, arr);
+      });
+
+      for (const [billNo, billTrips] of localBillsMap.entries()) {
+        const remoteHasBill = remoteTrips.some((rt) => rt.billNo === billNo);
+        if (!remoteHasBill && billTrips.length > 0) {
+          const invRes = await postToAppsScript({
+            action: 'generateConsolidatedInvoice',
+            billNo,
+            invoiceDate: billTrips[0].invoiceDate || billTrips[0].tripDate,
+            clientName: billTrips[0].clientName,
+            upsertMissingTrips: true,
+            trips: billTrips
+          });
+          if (invRes.pdfUrl) {
+            for (let i = 0; i < updatedTrips.length; i++) {
+              if (updatedTrips[i].billNo === billNo) {
+                updatedTrips[i] = { ...updatedTrips[i], pdfLink: invRes.pdfUrl };
+              }
+            }
+          }
+        }
+      }
+
+      setTrips(updatedTrips);
+      showToast(
+        'success',
+        `Synced to Google Sheet! (${syncedClientsCount} client(s), ${syncedTripsCount} trip(s) pushed)`
+      );
+    } catch (err: any) {
+      showToast('error', `Push to Google Sheet failed: ${err.message}`);
+    } finally {
+      setIsPushingLocal(false);
     }
   };
 
@@ -820,25 +963,17 @@ export default function App() {
 
     if (settings.apiUrl.trim()) {
       try {
-        const res = await fetch(settings.apiUrl.trim(), {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({
-            action: 'addTrip',
-            key: settings.apiPin.trim(),
-            apiKey: settings.apiPin.trim(),
-            trip: newTrip
-          })
+        const data = await postToAppsScript({
+          action: 'addTrip',
+          trip: newTrip
         });
-        const data = await res.json();
-        if (data.status === 'error') throw new Error(data.message);
         if (data.sheetRow) newTrip.sheetRow = data.sheetRow;
-        showToast('success', 'Trip logged to Google Sheet & Summary (Unbilled).');
+        showToast('success', 'Synced to Google Sheet: Trip logged to Invoices_DB & Summary.');
       } catch (err: any) {
-        showToast('error', `Added to Summary locally, but Sheet sync failed: ${err.message}`);
+        showToast('error', `Saved locally, but Google Sheet sync failed: ${err.message}`);
       }
     } else {
-      showToast('success', 'Trip added to Summary & Ledger! Select trips there to bill.');
+      showToast('info', 'Saved locally only — Set Web App URL in Settings to sync to Sheet.');
     }
 
     setTrips((prev) => [newTrip, ...prev]);
@@ -860,39 +995,49 @@ export default function App() {
 
     setIsGeneratingInvoice(true);
     let drivePdfUrl = '';
+    let updatedSheetRows: Record<string, number> = {};
 
     if (settings.apiUrl.trim()) {
       try {
-        const res = await fetch(settings.apiUrl.trim(), {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({
-            action: 'generateConsolidatedInvoice',
-            key: settings.apiPin.trim(),
-            apiKey: settings.apiPin.trim(),
-            billNo: newBillNo,
-            invoiceDate: invDate,
-            clientName: lockedSelectionClient,
-            trips: selectedTripsList
-          })
+        // Ensure any local-only selected trips are inserted into Invoices_DB first if sheetRow is missing
+        const preparedTrips: TripEntry[] = [];
+        for (const t of selectedTripsList) {
+          if (!t.sheetRow) {
+            const addRes = await postToAppsScript({
+              action: 'addTrip',
+              trip: t
+            });
+            const assignedRow = addRes.sheetRow;
+            if (assignedRow) updatedSheetRows[t.id] = assignedRow;
+            preparedTrips.push({ ...t, sheetRow: assignedRow });
+          } else {
+            preparedTrips.push(t);
+          }
+        }
+
+        const data = await postToAppsScript({
+          action: 'generateConsolidatedInvoice',
+          billNo: newBillNo,
+          invoiceDate: invDate,
+          clientName: lockedSelectionClient,
+          upsertMissingTrips: true,
+          trips: preparedTrips
         });
-        const data = await res.json();
-        if (data.status === 'error') throw new Error(data.message);
         if (data.pdfUrl) drivePdfUrl = data.pdfUrl;
         showToast(
           'success',
-          `Consolidated Invoice ${newBillNo} generated for ${selectedTripsList.length} trip(s)!`
+          `Synced to Google Sheet: Invoice ${newBillNo} generated for ${preparedTrips.length} trip(s)!`
         );
       } catch (err: any) {
         showToast(
           'error',
-          `Consolidated Invoice ${newBillNo} created locally (Sheet sync: ${err.message})`
+          `Invoice ${newBillNo} generated locally, but Google Sheet sync failed: ${err.message}`
         );
       }
     } else {
       showToast(
-        'success',
-        `Consolidated Invoice ${newBillNo} created for ${selectedTripsList.length} trip(s)!`
+        'info',
+        `Invoice ${newBillNo} generated locally only — Set Web App URL in Settings to sync.`
       );
     }
 
@@ -901,6 +1046,7 @@ export default function App() {
         selectedTripIds.includes(t.id)
           ? {
               ...t,
+              sheetRow: updatedSheetRows[t.id] || t.sheetRow,
               billNo: newBillNo,
               invoiceDate: invDate,
               pdfLink: drivePdfUrl || t.pdfLink
@@ -937,24 +1083,16 @@ export default function App() {
 
     if (settings.apiUrl.trim()) {
       try {
-        const res = await fetch(settings.apiUrl.trim(), {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({
-            action: 'addClient',
-            key: settings.apiPin.trim(),
-            apiKey: settings.apiPin.trim(),
-            client: createdClient
-          })
+        await postToAppsScript({
+          action: 'addClient',
+          client: createdClient
         });
-        const data = await res.json();
-        if (data.status === 'error') throw new Error(data.message);
-        showToast('success', `Client "${createdClient.name}" saved to Google Sheet!`);
+        showToast('success', `Synced to Google Sheet: Client "${createdClient.name}" saved!`);
       } catch (err: any) {
-        showToast('error', `Saved locally, but Sheet sync failed: ${err.message}`);
+        showToast('error', `Saved locally, but Google Sheet sync failed: ${err.message}`);
       }
     } else {
-      showToast('success', `Client "${createdClient.name}" added!`);
+      showToast('info', `Client "${createdClient.name}" saved locally only (Set Web App URL in Settings).`);
     }
 
     setClients((prev) => [...prev, createdClient]);
@@ -978,25 +1116,19 @@ export default function App() {
 
     if (settings.apiUrl.trim()) {
       try {
-        await fetch(settings.apiUrl.trim(), {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({
-            action: 'updateStatus',
-            key: settings.apiPin.trim(),
-            apiKey: settings.apiPin.trim(),
-            sheetRow: trip.sheetRow,
-            billNo: trip.billNo,
-            biltyNo: trip.biltyNo,
-            paymentStatus: nextStatus
-          })
+        await postToAppsScript({
+          action: 'updateStatus',
+          sheetRow: trip.sheetRow,
+          billNo: trip.billNo,
+          biltyNo: trip.biltyNo,
+          paymentStatus: nextStatus
         });
-        showToast('success', `Marked ${trip.biltyNo || trip.id} as ${nextStatus} in Sheet.`);
-      } catch {
-        showToast('error', 'Updated locally, but failed to sync status to Google Sheet.');
+        showToast('success', `Synced to Google Sheet: Marked ${trip.biltyNo || trip.id} as ${nextStatus}.`);
+      } catch (err: any) {
+        showToast('error', `Updated locally, but Google Sheet sync failed: ${err.message}`);
       }
     } else {
-      showToast('info', `Marked as ${nextStatus}.`);
+      showToast('info', `Marked as ${nextStatus} locally only.`);
     }
   };
 
@@ -1077,25 +1209,32 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <span
-              className={`inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full font-medium ${
-                settings.apiUrl
-                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                  : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+            <button
+              type="button"
+              onClick={() => setActiveTab('settings')}
+              className={`inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full font-medium transition ${
+                settings.apiUrl.trim()
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/30'
+                  : 'bg-amber-500/20 text-amber-300 border border-amber-500/30 hover:bg-amber-500/30'
               }`}
+              title="Configure Google Sheet Connection"
             >
               <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  settings.apiUrl ? 'bg-emerald-400' : 'bg-amber-400'
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  settings.apiUrl.trim() ? 'bg-emerald-400' : 'bg-amber-400'
                 }`}
               />
               <span className="hidden sm:inline">
-                {settings.apiUrl ? 'Sheet Synced' : 'Local Mode'}
+                {settings.apiUrl.trim()
+                  ? 'Sheet Connected'
+                  : 'Local Only — Set Web App URL in Settings'}
               </span>
-              <span className="sm:hidden">{settings.apiUrl ? 'Synced' : 'Local'}</span>
-            </span>
+              <span className="sm:hidden">
+                {settings.apiUrl.trim() ? 'Sheet Connected' : 'Local Only'}
+              </span>
+            </button>
 
-            {settings.apiUrl && (
+            {settings.apiUrl.trim() && (
               <button
                 onClick={syncFromGoogleSheet}
                 disabled={isSyncing}
@@ -1179,6 +1318,49 @@ export default function App() {
           MAIN CONTENT AREA
          ====================================================================== */}
       <main className="max-w-6xl mx-auto px-3 sm:px-4 py-4 sm:py-6">
+        {/* Local-Only / Offline Sync Banner */}
+        <div className="mb-4 print:hidden">
+          {!settings.apiUrl.trim() ? (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+              <div className="flex items-start sm:items-center gap-2 text-amber-950">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+                <span>
+                  <strong>Local Only Mode:</strong> Entries are saved in this browser only until you
+                  connect your Google Apps Script Web App URL.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('settings')}
+                className="self-start sm:self-center shrink-0 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold"
+              >
+                Set Web App URL →
+              </button>
+            </div>
+          ) : (
+            <div className="bg-emerald-50/90 border border-emerald-200 rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-emerald-950">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>
+                  <strong>Sheet Connected:</strong> Auto-syncing clients, trips & consolidated PDFs
+                  with Google Sheets.
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={pushLocalDataToSheet}
+                  disabled={isPushingLocal}
+                  className="px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center gap-1.5"
+                >
+                  <UploadCloud className={`w-3.5 h-3.5 ${isPushingLocal ? 'animate-bounce' : ''}`} />
+                  {isPushingLocal ? 'Pushing...' : 'Push Local Data to Sheet'}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* ====================================================================
             TAB 1: LOG TRIP (ADDS ONLY TO SUMMARY / LEDGER — NO BILL # YET)
            ==================================================================== */}
@@ -2231,28 +2413,28 @@ export default function App() {
                           ? 'Intra-State (08)'
                           : `Inter-State (${invoiceTotalsBreakdown.stateCode})`}
                       </span>
-
-                      <span className="text-slate-500 font-semibold">GST Mechanism:</span>
-                      <span className="font-bold">RCM (Recipient)</span>
                     </div>
                   </div>
 
-                  {/* Multi-Row Consolidated Freight Particulars Table */}
+                  {/* Multi-Row Consolidated Freight Particulars Table (No HSN/SAC column) */}
                   <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-[11px]">
+                    <table className="w-full border-collapse text-[11px] table-fixed">
                       <thead>
                         <tr className="bg-slate-100 border-b border-slate-900 text-slate-900 font-bold">
-                          <th className="border-r border-slate-900 p-2 text-center w-8">Sr.</th>
-                          <th className="border-r border-slate-900 p-2 text-left">
-                            Date & Bilty / Party Inv.
-                          </th>
-                          <th className="border-r border-slate-900 p-2 text-left">
+                          <th className="border-r border-slate-900 p-2 text-center w-[7%]">Sr.</th>
+                          <th className="border-r border-slate-900 p-2 text-left w-[34%]">
                             Route, Vehicle & Material
                           </th>
-                          <th className="border-r border-slate-900 p-2 text-center">HSN/SAC</th>
-                          <th className="border-r border-slate-900 p-2 text-right">Wt (MT)</th>
-                          <th className="border-r border-slate-900 p-2 text-right">Rate (₹)</th>
-                          <th className="p-2 text-right">Freight (₹)</th>
+                          <th className="border-r border-slate-900 p-2 text-left w-[25%]">
+                            Date & Bilty / Party Inv.
+                          </th>
+                          <th className="border-r border-slate-900 p-2 text-right w-[10%]">
+                            Wt (MT)
+                          </th>
+                          <th className="border-r border-slate-900 p-2 text-right w-[11%]">
+                            Rate (₹)
+                          </th>
+                          <th className="p-2 text-right w-[13%]">Freight (₹)</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -2262,7 +2444,16 @@ export default function App() {
                             className="border-b border-slate-300 last:border-b-slate-900 align-top"
                           >
                             <td className="border-r border-slate-900 p-2 text-center">{idx + 1}</td>
-                            <td className="border-r border-slate-900 p-2 space-y-0.5">
+                            <td className="border-r border-slate-900 p-2 space-y-0.5 break-words">
+                              <p className="font-bold text-slate-900">
+                                {trip.from} → {trip.to}
+                              </p>
+                              <p className="text-slate-700">{trip.material}</p>
+                              <p className="font-mono text-[10px] text-slate-600">
+                                Veh: {trip.vehicleNo}
+                              </p>
+                            </td>
+                            <td className="border-r border-slate-900 p-2 space-y-0.5 break-words">
                               <p className="font-semibold">{trip.tripDate}</p>
                               <p className="font-mono text-[10px] text-slate-700">
                                 LR: {trip.biltyNo || '-'}
@@ -2273,25 +2464,13 @@ export default function App() {
                                 </p>
                               )}
                             </td>
-                            <td className="border-r border-slate-900 p-2 space-y-0.5">
-                              <p className="font-bold text-slate-900">
-                                {trip.from} → {trip.to}
-                              </p>
-                              <p className="text-slate-700">{trip.material}</p>
-                              <p className="font-mono text-[10px] text-slate-600">
-                                Veh: {trip.vehicleNo}
-                              </p>
-                            </td>
-                            <td className="border-r border-slate-900 p-2 text-center font-mono">
-                              {trip.hsnSac}
-                            </td>
-                            <td className="border-r border-slate-900 p-2 text-right font-mono">
+                            <td className="border-r border-slate-900 p-2 text-right font-mono whitespace-nowrap">
                               {trip.weightMt.toFixed(2)}
                             </td>
-                            <td className="border-r border-slate-900 p-2 text-right font-mono">
+                            <td className="border-r border-slate-900 p-2 text-right font-mono whitespace-nowrap">
                               {formatINR(trip.ratePerMt)}
                             </td>
-                            <td className="p-2 text-right font-mono font-bold">
+                            <td className="p-2 text-right font-mono font-bold whitespace-nowrap">
                               {formatINR(trip.baseFreight)}
                             </td>
                           </tr>
@@ -2481,7 +2660,16 @@ export default function App() {
                   className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-2"
                 >
                   <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
-                  {isSyncing ? 'Syncing...' : 'Test & Sync Sheet'}
+                  {isSyncing ? 'Pulling...' : 'Pull from Google Sheet'}
+                </button>
+                <button
+                  type="button"
+                  onClick={pushLocalDataToSheet}
+                  disabled={isPushingLocal}
+                  className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-2"
+                >
+                  <UploadCloud className={`w-4 h-4 ${isPushingLocal ? 'animate-bounce' : ''}`} />
+                  {isPushingLocal ? 'Pushing Local Data...' : 'Push Local Data to Sheet'}
                 </button>
                 <button
                   type="button"
