@@ -272,108 +272,12 @@ function getEnclosureSummary(enc: Enclosures): string {
 // ============================================================================
 // SAMPLE DATA (PRE-LOADED SO APP WORKS IMMEDIATELY IN PREVIEW / OFFLINE)
 // ============================================================================
-const INITIAL_CLIENTS: Client[] = [
-  {
-    id: 'c1',
-    name: 'Jaipur Infra Projects Pvt. Ltd.',
-    gstin: '08AABCJ4521K1Z5',
-    address: 'Plot 42, Vishwakarma Industrial Area, Jaipur, Rajasthan - 302013',
-    state: 'Rajasthan',
-    stateCode: '08',
-    email: 'accounts@jaipurinfra.in'
-  },
-  {
-    id: 'c2',
-    name: 'Gurugram Steel & Alloys Ltd.',
-    gstin: '06AAACG8829M1Z2',
-    address: 'Sector 37, Pace City II, Gurugram, Haryana - 122001',
-    state: 'Haryana',
-    stateCode: '06',
-    email: 'logistics@gurugramsteel.com'
-  }
-];
+const INITIAL_CLIENTS: Client[] = [];
 
-const INITIAL_TRIPS: TripEntry[] = [
-  {
-    id: 't_101',
-    billNo: 'SVL/26-27/001',
-    invoiceDate: '2026-12-05',
-    tripDate: '2026-12-02',
-    clientName: 'Jaipur Infra Projects Pvt. Ltd.',
-    biltyNo: 'BLT-1041',
-    partyInvoiceNo: 'PINV-8821',
-    vehicleNo: 'RJ-01-GA-4582',
-    from: 'Ajmer',
-    to: 'Jaipur',
-    material: 'OPC 53 Cement Bags',
-    weightMt: 25,
-    ratePerMt: 1600,
-    gstRate: 5,
-    paymentStatus: 'Paid',
-    enclosures: {
-      bilty: true,
-      invoice: true,
-      materialReceived: true,
-      fastag: false,
-      rcCopy: false
-    },
-    baseFreight: 40000,
-    clientStateCode: '08'
-  },
-  {
-    id: 't_102',
-    billNo: '',
-    tripDate: '2026-12-07',
-    clientName: 'Gurugram Steel & Alloys Ltd.',
-    biltyNo: 'BLT-1042',
-    partyInvoiceNo: 'GSA/26/419',
-    vehicleNo: 'RJ-14-GJ-9012',
-    from: 'Kishangarh',
-    to: 'Gurugram',
-    material: 'TMT Steel Bars',
-    weightMt: 28,
-    ratePerMt: 2200,
-    gstRate: 5,
-    paymentStatus: 'Unpaid',
-    enclosures: {
-      bilty: true,
-      invoice: true,
-      materialReceived: true,
-      fastag: true,
-      rcCopy: false
-    },
-    baseFreight: 61600,
-    clientStateCode: '06'
-  },
-  {
-    id: 't_103',
-    billNo: '',
-    tripDate: '2026-12-09',
-    clientName: 'Gurugram Steel & Alloys Ltd.',
-    biltyNo: 'BLT-1043',
-    partyInvoiceNo: 'GSA/26/438',
-    vehicleNo: 'RJ-01-GB-7731',
-    from: 'Ajmer',
-    to: 'Gurugram',
-    material: 'Structural Steel Coils',
-    weightMt: 24,
-    ratePerMt: 2250,
-    gstRate: 5,
-    paymentStatus: 'Unpaid',
-    enclosures: {
-      bilty: true,
-      invoice: true,
-      materialReceived: true,
-      fastag: true,
-      rcCopy: true
-    },
-    baseFreight: 54000,
-    clientStateCode: '06'
-  }
-];
+const INITIAL_TRIPS: TripEntry[] = [];
 
 const DEFAULT_SETTINGS: AppSettings = {
-  apiUrl: '',
+  apiUrl: (import.meta.env.apiURL ?? '').trim(),
   apiPin: 'SVL2026',
   bankAccountName: 'SHREE VINAYAK LOGISTIC',
   bankBranch: 'HDFC, BK KAUL NAGAR',
@@ -417,7 +321,10 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() => {
     try {
       const saved = localStorage.getItem('svl_settings_v3');
-      return saved ? { ...DEFAULT_SETTINGS, ...JSON.parse(saved) } : DEFAULT_SETTINGS;
+      if (!saved) return DEFAULT_SETTINGS;
+      const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(saved) };
+      // The env variable, when set, wins over a previously saved URL
+      return { ...merged, apiUrl: DEFAULT_SETTINGS.apiUrl || merged.apiUrl };
     } catch {
       return DEFAULT_SETTINGS;
     }
