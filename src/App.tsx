@@ -124,7 +124,6 @@ interface TripEntry {
   material: string;
   weightMt: number;
   ratePerMt: number;
-  hsnSac: string;
   gstRate: number; // Reference GST % for RCM display on invoice
   paymentStatus: 'Unpaid' | 'Paid';
   enclosures: Enclosures;
@@ -309,7 +308,6 @@ const INITIAL_TRIPS: TripEntry[] = [
     material: 'OPC 53 Cement Bags',
     weightMt: 25,
     ratePerMt: 1600,
-    hsnSac: '996511',
     gstRate: 5,
     paymentStatus: 'Paid',
     enclosures: {
@@ -335,7 +333,6 @@ const INITIAL_TRIPS: TripEntry[] = [
     material: 'TMT Steel Bars',
     weightMt: 28,
     ratePerMt: 2200,
-    hsnSac: '996511',
     gstRate: 5,
     paymentStatus: 'Unpaid',
     enclosures: {
@@ -361,7 +358,6 @@ const INITIAL_TRIPS: TripEntry[] = [
     material: 'Structural Steel Coils',
     weightMt: 24,
     ratePerMt: 2250,
-    hsnSac: '996511',
     gstRate: 5,
     paymentStatus: 'Unpaid',
     enclosures: {
@@ -486,7 +482,6 @@ export default function App() {
   const [material, setMaterial] = useState<string>('');
   const [weightMt, setWeightMt] = useState<string>('25');
   const [ratePerMt, setRatePerMt] = useState<string>('1800');
-  const [hsnSac, setHsnSac] = useState<string>('996511');
   const [gstRate, setGstRate] = useState<number>(5);
   const [paymentStatus, setPaymentStatus] = useState<'Unpaid' | 'Paid'>('Unpaid');
   const [enclosures, setEnclosures] = useState<Enclosures>({
@@ -716,6 +711,12 @@ export default function App() {
     });
 
     const refTotalGst = Math.round((refCgst + refSgst + refIgst) * 100) / 100;
+    const effectiveGstRate =
+      subTotalFreight > 0
+        ? Math.round((refTotalGst / subTotalFreight) * 10000) / 100
+        : activeConsolidatedInvoice.trips[0]?.gstRate ?? 5;
+    const halfGstRate = Math.round((effectiveGstRate / 2) * 100) / 100;
+
     const mergedEnclosures: Enclosures = {
       bilty: activeConsolidatedInvoice.trips.some((t) => t.enclosures.bilty),
       invoice: activeConsolidatedInvoice.trips.some((t) => t.enclosures.invoice),
@@ -728,6 +729,8 @@ export default function App() {
       buyer,
       stateCode,
       isIntraState,
+      effectiveGstRate,
+      halfGstRate,
       subTotalFreight,
       refCgst,
       refSgst,
@@ -781,7 +784,7 @@ export default function App() {
     setIsSyncing(true);
     try {
       const url = new URL(settings.apiUrl.trim());
-      url.searchParams.set('action', 'getData');
+      url.searchParams.set('action', 'getAllData');
       if (settings.apiPin.trim()) {
         url.searchParams.set('key', settings.apiPin.trim());
         url.searchParams.set('apiKey', settings.apiPin.trim());
@@ -793,16 +796,67 @@ export default function App() {
       }
       const data = await res.json();
 
-      if (data.status === 'error') throw new Error(data.message || 'API error');
+      if (data.status === 'error' || data.success === false) {
+        throw new Error(data.message || data.error || 'API error');
+      }
 
       if (Array.isArray(data.clients) && data.clients.length > 0) {
         setClients(data.clients);
         if (!selectedClientName) setSelectedClientName(data.clients[0].name);
       }
-      const incomingTrips = data.trips || data.invoices;
-      if (Array.isArray(incomingTrips)) {
-        setTrips(incomingTrips);
-        const firstBill = incomingTrips.find((t: TripEntry) => t.billNo);
+      const rawTrips = data.trips || data.invoices;
+      if (Array.isArray(rawTrips)) {
+        const normalizedTrips: TripEntry[] = rawTrips.map((item: any, idx: number) => {
+          const weightMt = Number(item.weightMt ?? item.weight ?? 0);
+          const ratePerMt = Number(item.ratePerMt ?? item.rate ?? 0);
+          const baseFreight =
+            Number(item.baseFreight) || Math.round((weightMt * ratePerMt + Number.EPSILON) * 100) / 100;
+          const encArr = Array.isArray(item.enclosures) ? item.enclosures : null;
+          const encObj: Enclosures = encArr
+            ? {
+                bilty: encArr.includes('Bilty'),
+                invoice: encArr.includes('Invoice'),
+                materialReceived: encArr.includes('Material Received Copy'),
+                fastag: encArr.includes('FASTag Statement'),
+                rcCopy: encArr.includes('RC Copy')
+              }
+            : {
+                bilty: Boolean(item.enclosures?.bilty),
+                invoice: Boolean(item.enclosures?.invoice),
+                materialReceived: Boolean(item.enclosures?.materialReceived),
+                fastag: Boolean(item.enclosures?.fastag),
+                rcCopy: Boolean(item.enclosures?.rcCopy)
+              };
+          const matchedClient = (data.clients || clients).find(
+            (c: Client) => c.name === item.clientName
+          );
+          return {
+            id: item.id || `row-${item.rowIndex || idx + 2}`,
+            sheetRow: Number(item.sheetRow ?? item.rowIndex) || undefined,
+            billNo: String(item.billNo || '').trim(),
+            invoiceDate: String(item.invoiceDate || item.date || item.tripDate || '').trim(),
+            tripDate: String(item.tripDate || item.date || '').trim(),
+            clientName: String(item.clientName || '').trim(),
+            biltyNo: String(item.biltyNo || '').trim(),
+            partyInvoiceNo: String(item.partyInvoiceNo || '').trim(),
+            vehicleNo: String(item.vehicleNo || '').trim(),
+            from: String(item.from || '').trim(),
+            to: String(item.to || '').trim(),
+            material: String(item.material || '').trim(),
+            weightMt,
+            ratePerMt,
+            gstRate: Number(item.gstRate ?? 5),
+            paymentStatus: item.paymentStatus === 'Paid' ? 'Paid' : 'Unpaid',
+            enclosures: encObj,
+            baseFreight,
+            clientStateCode: String(
+              item.clientStateCode || matchedClient?.stateCode || '08'
+            ).padStart(2, '0'),
+            pdfLink: String(item.pdfLink || '').trim() || undefined
+          };
+        });
+        setTrips(normalizedTrips);
+        const firstBill = normalizedTrips.find((t: TripEntry) => t.billNo);
         if (firstBill) setActiveInvoiceBillNo(firstBill.billNo);
       }
       showToast('success', 'Synced to Google Sheet: latest clients & trips loaded!');
@@ -828,7 +882,7 @@ export default function App() {
     try {
       // 1. Fetch remote state to avoid duplicating existing clients/trips
       const url = new URL(settings.apiUrl.trim());
-      url.searchParams.set('action', 'getData');
+      url.searchParams.set('action', 'getAllData');
       if (settings.apiPin.trim()) {
         url.searchParams.set('key', settings.apiPin.trim());
         url.searchParams.set('apiKey', settings.apiPin.trim());
@@ -836,12 +890,14 @@ export default function App() {
       const getRes = await fetch(url.toString(), { method: 'GET' });
       if (!getRes.ok) throw new Error(`HTTP ${getRes.status} while checking Google Sheet`);
       const remoteData = await getRes.json();
-      if (remoteData.status === 'error') throw new Error(remoteData.message);
+      if (remoteData.status === 'error' || remoteData.success === false) {
+        throw new Error(remoteData.message || remoteData.error);
+      }
 
       const remoteClientNames = new Set(
         (remoteData.clients || []).map((c: Client) => c.name.trim().toLowerCase())
       );
-      const remoteTrips: TripEntry[] = remoteData.trips || remoteData.invoices || [];
+      const remoteTrips: any[] = remoteData.trips || remoteData.invoices || [];
 
       // 2. Push any local-only clients
       for (const client of clients) {
@@ -862,18 +918,29 @@ export default function App() {
           Boolean(localTrip.sheetRow) ||
           remoteTrips.some(
             (rt) =>
-              rt.clientName.trim().toLowerCase() === localTrip.clientName.trim().toLowerCase() &&
-              rt.biltyNo.trim() === localTrip.biltyNo.trim() &&
-              rt.tripDate.trim() === localTrip.tripDate.trim()
+              String(rt.clientName || '').trim().toLowerCase() ===
+                localTrip.clientName.trim().toLowerCase() &&
+              String(rt.biltyNo || '').trim() === localTrip.biltyNo.trim() &&
+              String(rt.tripDate || rt.date || '').trim() === localTrip.tripDate.trim()
           );
 
         if (!existsRemotely) {
+          const activeEnclosures = ENCLOSURE_OPTIONS.filter(
+            (opt) => localTrip.enclosures[opt.key]
+          ).map((opt) => opt.label);
           const addRes = await postToAppsScript({
             action: 'addTrip',
-            trip: localTrip
+            trip: {
+              ...localTrip,
+              date: localTrip.tripDate,
+              weight: localTrip.weightMt,
+              rate: localTrip.ratePerMt,
+              enclosures: activeEnclosures
+            }
           });
-          if (addRes.sheetRow) {
-            updatedTrips[i] = { ...localTrip, sheetRow: addRes.sheetRow };
+          const assignedRow = addRes.sheetRow || addRes.trip?.rowIndex;
+          if (assignedRow) {
+            updatedTrips[i] = { ...localTrip, sheetRow: assignedRow };
           }
           syncedTripsCount++;
         }
@@ -897,7 +964,16 @@ export default function App() {
             invoiceDate: billTrips[0].invoiceDate || billTrips[0].tripDate,
             clientName: billTrips[0].clientName,
             upsertMissingTrips: true,
-            trips: billTrips
+            trips: billTrips.map((bt) => ({
+              ...bt,
+              rowIndex: bt.sheetRow,
+              date: bt.tripDate,
+              weight: bt.weightMt,
+              rate: bt.ratePerMt,
+              enclosures: ENCLOSURE_OPTIONS.filter((opt) => bt.enclosures[opt.key]).map(
+                (opt) => opt.label
+              )
+            }))
           });
           if (invRes.pdfUrl) {
             for (let i = 0; i < updatedTrips.length; i++) {
@@ -951,7 +1027,6 @@ export default function App() {
       material: material.trim(),
       weightMt: w,
       ratePerMt: r,
-      hsnSac: hsnSac.trim() || '996511',
       gstRate,
       paymentStatus,
       enclosures: { ...enclosures },
@@ -963,11 +1038,21 @@ export default function App() {
 
     if (settings.apiUrl.trim()) {
       try {
+        const activeEnclosures = ENCLOSURE_OPTIONS.filter((opt) => enclosures[opt.key]).map(
+          (opt) => opt.label
+        );
         const data = await postToAppsScript({
           action: 'addTrip',
-          trip: newTrip
+          trip: {
+            ...newTrip,
+            date: newTrip.tripDate,
+            weight: newTrip.weightMt,
+            rate: newTrip.ratePerMt,
+            enclosures: activeEnclosures
+          }
         });
-        if (data.sheetRow) newTrip.sheetRow = data.sheetRow;
+        const assignedRow = data.sheetRow || data.trip?.rowIndex;
+        if (assignedRow) newTrip.sheetRow = assignedRow;
         showToast('success', 'Synced to Google Sheet: Trip logged to Invoices_DB & Summary.');
       } catch (err: any) {
         showToast('error', `Saved locally, but Google Sheet sync failed: ${err.message}`);
@@ -1000,18 +1085,42 @@ export default function App() {
     if (settings.apiUrl.trim()) {
       try {
         // Ensure any local-only selected trips are inserted into Invoices_DB first if sheetRow is missing
-        const preparedTrips: TripEntry[] = [];
+        const preparedTrips: any[] = [];
         for (const t of selectedTripsList) {
+          const activeEnclosures = ENCLOSURE_OPTIONS.filter((opt) => t.enclosures[opt.key]).map(
+            (opt) => opt.label
+          );
           if (!t.sheetRow) {
             const addRes = await postToAppsScript({
               action: 'addTrip',
-              trip: t
+              trip: {
+                ...t,
+                date: t.tripDate,
+                weight: t.weightMt,
+                rate: t.ratePerMt,
+                enclosures: activeEnclosures
+              }
             });
-            const assignedRow = addRes.sheetRow;
+            const assignedRow = addRes.sheetRow || addRes.trip?.rowIndex;
             if (assignedRow) updatedSheetRows[t.id] = assignedRow;
-            preparedTrips.push({ ...t, sheetRow: assignedRow });
+            preparedTrips.push({
+              ...t,
+              sheetRow: assignedRow,
+              rowIndex: assignedRow,
+              date: t.tripDate,
+              weight: t.weightMt,
+              rate: t.ratePerMt,
+              enclosures: activeEnclosures
+            });
           } else {
-            preparedTrips.push(t);
+            preparedTrips.push({
+              ...t,
+              rowIndex: t.sheetRow,
+              date: t.tripDate,
+              weight: t.weightMt,
+              rate: t.ratePerMt,
+              enclosures: activeEnclosures
+            });
           }
         }
 
@@ -1117,7 +1226,8 @@ export default function App() {
     if (settings.apiUrl.trim()) {
       try {
         await postToAppsScript({
-          action: 'updateStatus',
+          action: 'updatePaymentStatus',
+          rowIndex: trip.sheetRow,
           sheetRow: trip.sheetRow,
           billNo: trip.billNo,
           biltyNo: trip.biltyNo,
@@ -1568,21 +1678,12 @@ export default function App() {
                 </div>
               </div>
 
-              {/* HSN/SAC & Enclosures */}
+              {/* Enclosures */}
               <div className="pt-1">
                 <div className="flex items-center justify-between mb-2">
                   <label className="text-xs font-semibold text-slate-700">
                     Attached Enclosures
                   </label>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] text-slate-500">HSN/SAC:</span>
-                    <input
-                      type="text"
-                      value={hsnSac}
-                      onChange={(e) => setHsnSac(e.target.value)}
-                      className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-xs font-mono"
-                    />
-                  </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {ENCLOSURE_OPTIONS.map((opt) => {
@@ -2516,13 +2617,13 @@ export default function App() {
                         {invoiceTotalsBreakdown.isIntraState ? (
                           <>
                             <div className="flex justify-between text-slate-700">
-                              <span>Ref. CGST (Intra-State)</span>
+                              <span>Ref. CGST ({invoiceTotalsBreakdown.halfGstRate}%)</span>
                               <span className="font-mono">
                                 ₹ {formatINR(invoiceTotalsBreakdown.refCgst)}
                               </span>
                             </div>
                             <div className="flex justify-between text-slate-700">
-                              <span>Ref. SGST (Intra-State)</span>
+                              <span>Ref. SGST ({invoiceTotalsBreakdown.halfGstRate}%)</span>
                               <span className="font-mono">
                                 ₹ {formatINR(invoiceTotalsBreakdown.refSgst)}
                               </span>
@@ -2530,7 +2631,7 @@ export default function App() {
                           </>
                         ) : (
                           <div className="flex justify-between text-slate-700">
-                            <span>Ref. IGST (Inter-State)</span>
+                            <span>Ref. IGST ({invoiceTotalsBreakdown.effectiveGstRate}%)</span>
                             <span className="font-mono">
                               ₹ {formatINR(invoiceTotalsBreakdown.refIgst)}
                             </span>
