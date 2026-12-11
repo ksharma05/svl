@@ -276,9 +276,32 @@ const INITIAL_CLIENTS: Client[] = [];
 
 const INITIAL_TRIPS: TripEntry[] = [];
 
+const getEnvVar = (viteValue: string | undefined, processKey: string, fallback = ''): string => {
+  if (typeof viteValue === 'string' && viteValue.trim()) return viteValue.trim();
+  try {
+    const pEnv = (globalThis as Record<string, any>).process?.env;
+    if (pEnv && typeof pEnv[processKey] === 'string' && pEnv[processKey].trim()) {
+      return pEnv[processKey].trim();
+    }
+  } catch {
+    // Ignore when process is unavailable in browser
+  }
+  return fallback;
+};
+
+// Direct property access (without ?.) allows Vite's build-time define plugin to statically inline values
+const ENV_API_URL =
+  getEnvVar(import.meta.env.VITE_API_URL, 'VITE_API_URL') ||
+  getEnvVar(import.meta.env.VITE_APPS_SCRIPT_URL, 'VITE_APPS_SCRIPT_URL') ||
+  getEnvVar(import.meta.env.VITE_GOOGLE_SCRIPT_URL, 'VITE_GOOGLE_SCRIPT_URL');
+
+const ENV_API_PIN =
+  getEnvVar(import.meta.env.VITE_API_PIN, 'VITE_API_PIN') ||
+  getEnvVar(import.meta.env.VITE_API_KEY, 'VITE_API_KEY', 'SVL2026');
+
 const DEFAULT_SETTINGS: AppSettings = {
-  apiUrl: '',
-  apiPin: 'SVL2026',
+  apiUrl: ENV_API_URL,
+  apiPin: ENV_API_PIN,
   bankAccountName: 'SHREE VINAYAK LOGISTIC',
   bankBranch: 'HDFC, BK KAUL NAGAR',
   bankAccountNo: '50200126535101',
@@ -320,11 +343,21 @@ export default function App() {
 
   const [settings, setSettings] = useState<AppSettings>(() => {
     try {
-      const saved = localStorage.getItem('svl_settings_v3');
-      if (saved) return { ...DEFAULT_SETTINGS, ...JSON.parse(saved) };
-      // Migrate API URL/PIN if saved in an earlier storage key
-      const legacy = localStorage.getItem('svl_settings_v2') || localStorage.getItem('svl_settings');
-      return legacy ? { ...DEFAULT_SETTINGS, ...JSON.parse(legacy) } : DEFAULT_SETTINGS;
+      const savedRaw =
+        localStorage.getItem('svl_settings_v3') ||
+        localStorage.getItem('svl_settings_v2') ||
+        localStorage.getItem('svl_settings');
+      if (savedRaw) {
+        const parsed = JSON.parse(savedRaw);
+        return {
+          ...DEFAULT_SETTINGS,
+          ...parsed,
+          // Always fall back to Vercel env vars if saved apiUrl/apiPin is blank
+          apiUrl: (parsed.apiUrl || '').trim() || ENV_API_URL,
+          apiPin: (parsed.apiPin || '').trim() || ENV_API_PIN
+        };
+      }
+      return DEFAULT_SETTINGS;
     } catch {
       return DEFAULT_SETTINGS;
     }
