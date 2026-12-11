@@ -270,14 +270,14 @@ function getEnclosureSummary(enc: Enclosures): string {
 }
 
 // ============================================================================
-// SAMPLE DATA (PRE-LOADED SO APP WORKS IMMEDIATELY IN PREVIEW / OFFLINE)
+// DEFAULT EMPTY STATE & SETTINGS (NO HARDCODED DUMMY DATA)
 // ============================================================================
 const INITIAL_CLIENTS: Client[] = [];
 
 const INITIAL_TRIPS: TripEntry[] = [];
 
 const DEFAULT_SETTINGS: AppSettings = {
-  apiUrl: (import.meta.env.apiURL ?? '').trim(),
+  apiUrl: '',
   apiPin: 'SVL2026',
   bankAccountName: 'SHREE VINAYAK LOGISTIC',
   bankBranch: 'HDFC, BK KAUL NAGAR',
@@ -299,10 +299,10 @@ const NAV_TABS: { id: TabId; label: string; icon: React.ComponentType<{ classNam
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('new');
 
-  // Persistent State
+  // Persistent State (starts clean; syncs live from Google Sheets)
   const [clients, setClients] = useState<Client[]>(() => {
     try {
-      const saved = localStorage.getItem('svl_clients_v3');
+      const saved = localStorage.getItem('svl_clients_v4');
       return saved ? JSON.parse(saved) : INITIAL_CLIENTS;
     } catch {
       return INITIAL_CLIENTS;
@@ -311,7 +311,7 @@ export default function App() {
 
   const [trips, setTrips] = useState<TripEntry[]>(() => {
     try {
-      const saved = localStorage.getItem('svl_trips_v3');
+      const saved = localStorage.getItem('svl_trips_v4');
       return saved ? JSON.parse(saved) : INITIAL_TRIPS;
     } catch {
       return INITIAL_TRIPS;
@@ -321,10 +321,10 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() => {
     try {
       const saved = localStorage.getItem('svl_settings_v3');
-      if (!saved) return DEFAULT_SETTINGS;
-      const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(saved) };
-      // The env variable, when set, wins over a previously saved URL
-      return { ...merged, apiUrl: DEFAULT_SETTINGS.apiUrl || merged.apiUrl };
+      if (saved) return { ...DEFAULT_SETTINGS, ...JSON.parse(saved) };
+      // Migrate API URL/PIN if saved in an earlier storage key
+      const legacy = localStorage.getItem('svl_settings_v2') || localStorage.getItem('svl_settings');
+      return legacy ? { ...DEFAULT_SETTINGS, ...JSON.parse(legacy) } : DEFAULT_SETTINGS;
     } catch {
       return DEFAULT_SETTINGS;
     }
@@ -332,7 +332,7 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem('svl_clients_v3', JSON.stringify(clients));
+      localStorage.setItem('svl_clients_v4', JSON.stringify(clients));
     } catch (e) {
       console.error(e);
     }
@@ -340,7 +340,7 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem('svl_trips_v3', JSON.stringify(trips));
+      localStorage.setItem('svl_trips_v4', JSON.stringify(trips));
     } catch (e) {
       console.error(e);
     }
@@ -375,12 +375,26 @@ export default function App() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [isPushingLocal, setIsPushingLocal] = useState(false);
 
+  // Automatically pull live Clients & Trips from Google Sheet on app load if configured
+  useEffect(() => {
+    if (settings.apiUrl.trim()) {
+      syncFromGoogleSheet(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // ==========================================================================
   // TAB 1: LOG TRIP FORM STATE (NO BILL # ASSIGNED HERE)
   // ==========================================================================
   const todayStr = new Date().toISOString().split('T')[0];
   const [tripDate, setTripDate] = useState<string>(todayStr);
   const [selectedClientName, setSelectedClientName] = useState<string>(clients[0]?.name || '');
+
+  useEffect(() => {
+    if (clients.length > 0 && !clients.some((c) => c.name === selectedClientName)) {
+      setSelectedClientName(clients[0].name);
+    }
+  }, [clients, selectedClientName]);
   const [biltyNo, setBiltyNo] = useState<string>('');
   const [partyInvoiceNo, setPartyInvoiceNo] = useState<string>('');
   const [vehicleNo, setVehicleNo] = useState<string>('');
@@ -682,10 +696,12 @@ export default function App() {
     return data;
   };
 
-  const syncFromGoogleSheet = async () => {
+  const syncFromGoogleSheet = async (silent = false) => {
     if (!settings.apiUrl.trim()) {
-      showToast('info', 'Set your Apps Script Web App URL in Settings first.');
-      setActiveTab('settings');
+      if (!silent) {
+        showToast('info', 'Set your Apps Script Web App URL in Settings first.');
+        setActiveTab('settings');
+      }
       return;
     }
     setIsSyncing(true);
@@ -707,17 +723,42 @@ export default function App() {
         throw new Error(data.message || data.error || 'API error');
       }
 
-      if (Array.isArray(data.clients) && data.clients.length > 0) {
-        setClients(data.clients);
-        if (!selectedClientName) setSelectedClientName(data.clients[0].name);
+      if (Array.isArray(data.clients)) {
+        const dedupedClients: Client[] = [];
+        const seenClientNames = new Set<string>();
+        data.clients.forEach((c: Client) => {
+          const norm = String(c.name || '').trim().toLowerCase();
+          if (norm && !seenClientNames.has(norm)) {
+            seenClientNames.add(norm);
+            dedupedClients.push(c);
+          }
+        });
+        setClients(dedupedClients);
+        if (dedupedClients.length > 0 && !selectedClientName) {
+          setSelectedClientName(dedupedClients[0].name);
+        }
       }
       const rawTrips = data.trips || data.invoices;
       if (Array.isArray(rawTrips)) {
-        const normalizedTrips: TripEntry[] = rawTrips.map((item: any, idx: number) => {
+        const seenTripKeys = new Set<string>();
+        const normalizedTrips: TripEntry[] = [];
+
+        rawTrips.forEach((item: any, idx: number) => {
           const weightMt = Number(item.weightMt ?? item.weight ?? 0);
           const ratePerMt = Number(item.ratePerMt ?? item.rate ?? 0);
           const baseFreight =
             Number(item.baseFreight) || Math.round((weightMt * ratePerMt + Number.EPSILON) * 100) / 100;
+          const clientName = String(item.clientName || '').trim();
+          const tripDateVal = String(item.tripDate || item.date || '').trim();
+          const biltyVal = String(item.biltyNo || '').trim();
+          const vehicleVal = String(item.vehicleNo || '').trim();
+
+          // Skip blank rows or duplicate rows in the sheet
+          if (!clientName && !biltyVal && weightMt === 0) return;
+          const dedupeKey = `${clientName.toLowerCase()}|${tripDateVal}|${biltyVal.toLowerCase()}|${vehicleVal.toLowerCase()}|${weightMt}`;
+          if (seenTripKeys.has(dedupeKey)) return;
+          seenTripKeys.add(dedupeKey);
+
           const encArr = Array.isArray(item.enclosures) ? item.enclosures : null;
           const encObj: Enclosures = encArr
             ? {
@@ -735,18 +776,18 @@ export default function App() {
                 rcCopy: Boolean(item.enclosures?.rcCopy)
               };
           const matchedClient = (data.clients || clients).find(
-            (c: Client) => c.name === item.clientName
+            (c: Client) => c.name === clientName
           );
-          return {
+          normalizedTrips.push({
             id: item.id || `row-${item.rowIndex || idx + 2}`,
             sheetRow: Number(item.sheetRow ?? item.rowIndex) || undefined,
             billNo: String(item.billNo || '').trim(),
             invoiceDate: String(item.invoiceDate || item.date || item.tripDate || '').trim(),
-            tripDate: String(item.tripDate || item.date || '').trim(),
-            clientName: String(item.clientName || '').trim(),
-            biltyNo: String(item.biltyNo || '').trim(),
+            tripDate: tripDateVal,
+            clientName,
+            biltyNo: biltyVal,
             partyInvoiceNo: String(item.partyInvoiceNo || '').trim(),
-            vehicleNo: String(item.vehicleNo || '').trim(),
+            vehicleNo: vehicleVal,
             from: String(item.from || '').trim(),
             to: String(item.to || '').trim(),
             material: String(item.material || '').trim(),
@@ -760,7 +801,7 @@ export default function App() {
               item.clientStateCode || matchedClient?.stateCode || '08'
             ).padStart(2, '0'),
             pdfLink: String(item.pdfLink || '').trim() || undefined
-          };
+          });
         });
         setTrips(normalizedTrips);
         const firstBill = normalizedTrips.find((t: TripEntry) => t.billNo);
@@ -771,6 +812,22 @@ export default function App() {
       showToast('error', `Google Sheet sync error: ${err.message || 'Check Web App URL & PIN'}`);
     } finally {
       setIsSyncing(false);
+    }
+  };
+
+  const resetLocalCacheAndSync = async () => {
+    localStorage.removeItem('svl_clients_v3');
+    localStorage.removeItem('svl_trips_v3');
+    localStorage.removeItem('svl_clients_v4');
+    localStorage.removeItem('svl_trips_v4');
+    setClients([]);
+    setTrips([]);
+    setSelectedTripIds([]);
+    setActiveInvoiceBillNo('');
+    if (settings.apiUrl.trim()) {
+      await syncFromGoogleSheet(false);
+    } else {
+      showToast('info', 'Local cache cleared. Paste your Web App URL above and click Pull from Google Sheet.');
     }
   };
 
@@ -1253,7 +1310,7 @@ export default function App() {
 
             {settings.apiUrl.trim() && (
               <button
-                onClick={syncFromGoogleSheet}
+                onClick={() => syncFromGoogleSheet(false)}
                 disabled={isSyncing}
                 className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition"
                 title="Sync from Google Sheet"
@@ -2663,7 +2720,7 @@ export default function App() {
               <div className="flex flex-wrap gap-3 pt-1">
                 <button
                   type="button"
-                  onClick={syncFromGoogleSheet}
+                  onClick={() => syncFromGoogleSheet(false)}
                   disabled={isSyncing}
                   className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-2"
                 >
@@ -2681,10 +2738,20 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => showToast('success', 'Settings saved!')}
+                  onClick={() => {
+                    showToast('success', 'Settings saved! Syncing with Google Sheet...');
+                    if (settings.apiUrl.trim()) syncFromGoogleSheet();
+                  }}
                   className="px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl text-xs font-bold"
                 >
-                  Save Settings
+                  Save & Sync
+                </button>
+                <button
+                  type="button"
+                  onClick={resetLocalCacheAndSync}
+                  className="px-4 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 rounded-xl text-xs font-semibold"
+                >
+                  Clear Local Cache & Reload
                 </button>
               </div>
             </div>
