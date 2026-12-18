@@ -2433,7 +2433,7 @@ export default function App() {
               >
                 <div className="border-2 border-slate-900">
                   <div className="bg-slate-900 text-white text-center py-1.5 font-bold tracking-widest text-xs sm:text-sm uppercase">
-                    TAX INVOICE (GOODS TRANSPORT AGENCY — REVERSE CHARGE)
+                    TAX INVOICE
                   </div>
 
                   {/* Seller Block */}
@@ -2461,7 +2461,7 @@ export default function App() {
                         <strong>State:</strong> {SELLER_INFO.state} ({SELLER_INFO.stateCode})
                       </p>
                       <p className="text-[10px] font-sans font-bold uppercase text-slate-800">
-                        Tax Payable on Reverse Charge: YES
+                        Tax Payable on Reverse Charge: No
                       </p>
                     </div>
                   </div>
