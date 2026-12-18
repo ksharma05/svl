@@ -2609,7 +2609,7 @@ export default function App() {
                       {/* GST Breakdown — Included in Grand Total */}
                       <div className="bg-slate-50 px-3 py-2 border-b border-slate-900 space-y-1">
                         <p className="text-[10px] font-bold uppercase text-slate-700">
-                          GST Calculation (Included in Grand Total):
+                          GST Calculation:
                         </p>
                         {invoiceTotalsBreakdown.isIntraState ? (
                           <>
