@@ -690,8 +690,8 @@ export default function App() {
       refSgst,
       refIgst,
       refTotalGst,
-      // Payable Grand Total EXCLUDES GST
-      grandTotalPayable: subTotalFreight,
+      // Payable Grand Total INCLUDES GST (CGST + SGST / IGST)
+      grandTotalPayable: Math.round((subTotalFreight + refTotalGst) * 100) / 100,
       mergedEnclosures,
       pdfLink: activeConsolidatedInvoice.trips.find((t) => t.pdfLink)?.pdfLink
     };
@@ -1247,8 +1247,8 @@ export default function App() {
       `Date: ${activeConsolidatedInvoice.invoiceDate}\n` +
       `Client: ${activeConsolidatedInvoice.clientName}\n` +
       `Trips Included: ${activeConsolidatedInvoice.trips.length}\n` +
-      `Grand Total Payable (Excl. GST - RCM): *₹${formatINR(invoiceTotalsBreakdown.grandTotalPayable)}*\n` +
-      `Ref. GST (Payable by Recipient under RCM): ₹${formatINR(invoiceTotalsBreakdown.refTotalGst)}` +
+      `Grand Total Payable (Incl. GST): *₹${formatINR(invoiceTotalsBreakdown.grandTotalPayable)}*\n` +
+      `GST Included: ₹${formatINR(invoiceTotalsBreakdown.refTotalGst)}` +
       (invoiceTotalsBreakdown.pdfLink ? `\nPDF Link: ${invoiceTotalsBreakdown.pdfLink}` : '');
 
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
@@ -1695,7 +1695,7 @@ export default function App() {
                         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
                           checked
                             ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-slate-50 text-black-600 border-slate-200 hover:bg-slate-100'
+                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                         }`}
                       >
                         {checked ? (
@@ -1914,7 +1914,7 @@ export default function App() {
                       <Building2 className="w-4 h-4 text-amber-600 shrink-0" />
                       <h4 className="font-bold text-sm text-slate-900">{c.name}</h4>
                     </div>
-                    <p className="text-xs font-mono text-black-600">
+                    <p className="text-xs font-mono text-slate-600">
                       GSTIN: {c.gstin || 'N/A'} • {c.state} ({c.stateCode})
                     </p>
                     {c.address && (
@@ -1991,7 +1991,7 @@ export default function App() {
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs sm:text-sm">
-                  <thead className="bg-slate-50 text-black-600 font-semibold border-b border-slate-200">
+                  <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
                     <tr>
                       <th className="px-4 py-2.5">Client Name</th>
                       <th className="px-3 py-2.5 text-right">Trips</th>
@@ -2193,7 +2193,7 @@ export default function App() {
                         </button>
                       </div>
 
-                      <div className="text-xs text-black-600 flex flex-wrap justify-between gap-1 border-t border-slate-200/80 pt-2">
+                      <div className="text-xs text-slate-600 flex flex-wrap justify-between gap-1 border-t border-slate-200/80 pt-2">
                         <span>
                           {t.from} → {t.to} ({t.vehicleNo})
                         </span>
@@ -2230,7 +2230,7 @@ export default function App() {
               {/* Desktop Multi-Select Table (hidden md:block) */}
               <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-black-600 font-semibold border-b border-slate-200">
+                  <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
                     <tr>
                       <th className="px-3 py-3 w-10 text-center">Select</th>
                       <th className="px-3 py-3">Date / LR #</th>
@@ -2315,7 +2315,7 @@ export default function App() {
                                 <FileText className="w-3.5 h-3.5" /> {t.billNo}
                               </button>
                             ) : (
-                              <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-slate-100 text-black-600 text-xs font-semibold">
+                              <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-slate-100 text-slate-600 text-xs font-semibold">
                                 Unbilled
                               </span>
                             )}
@@ -2547,7 +2547,7 @@ export default function App() {
                                 {trip.from} → {trip.to}
                               </p>
                               <p className="text-slate-700">{trip.material}</p>
-                              <p className="font-mono text-[10px] text-black-700">
+                              <p className="font-mono text-[10px] text-slate-600">
                                 Veh: {trip.vehicleNo}
                               </p>
                             </td>
@@ -2557,18 +2557,18 @@ export default function App() {
                                 LR: {trip.biltyNo || '-'}
                               </p>
                               {trip.partyInvoiceNo && (
-                                <p className="font-mono text-[10px] text-black-600">
+                                <p className="font-mono text-[10px] text-slate-500">
                                   P.Inv: {trip.partyInvoiceNo}
                                 </p>
                               )}
                             </td>
-                            <td className="border-r border-slate-900 p-2 text-right font-mono whitespace-nowrap">
+                            <td className="border-r border-slate-900 p-2 text-right font-mono">
                               {trip.weightMt.toFixed(2)}
                             </td>
-                            <td className="border-r border-slate-900 p-2 text-right font-mono whitespace-nowrap">
+                            <td className="border-r border-slate-900 p-2 text-right font-mono">
                               {formatINR(trip.ratePerMt)}
                             </td>
-                            <td className="p-2 text-right font-mono font-bold whitespace-nowrap">
+                            <td className="p-2 text-right font-mono font-semibold">
                               {formatINR(trip.baseFreight)}
                             </td>
                           </tr>
@@ -2577,14 +2577,14 @@ export default function App() {
                     </table>
                   </div>
 
-                  {/* Totals & RCM GST Reference Box (GST SHOWN BUT NOT ADDED TO PAYABLE TOTAL) */}
+                  {/* Amount in Words + GST-Inclusive Totals Block */}
                   <div className="grid grid-cols-1 sm:grid-cols-12 border-b border-slate-900">
-                    <div className="sm:col-span-6 p-3.5 sm:border-r border-b sm:border-b-0 border-slate-900 flex flex-col justify-between space-y-3">
+                    <div className="sm:col-span-6 p-3.5 sm:border-r border-b sm:border-b-0 border-slate-900 flex flex-col justify-between gap-3">
                       <div>
                         <p className="text-[10px] font-bold uppercase text-slate-500">
                           Grand Total Payable in Words (INR):
                         </p>
-                        <p className="font-bold text-slate-900 mt-0.5">
+                        <p className="font-bold text-xs text-slate-900 mt-1">
                           {numberToIndianWords(invoiceTotalsBreakdown.grandTotalPayable)}
                         </p>
                       </div>
@@ -2606,21 +2606,21 @@ export default function App() {
                         </span>
                       </div>
 
-                      {/* Reference GST Breakdown — Not Added to Total */}
+                      {/* GST Breakdown — Included in Grand Total */}
                       <div className="bg-slate-50 px-3 py-2 border-b border-slate-900 space-y-1">
                         <p className="text-[10px] font-bold uppercase text-slate-700">
-                          GST Reference Calculation (Payable under RCM — Not Added):
+                          GST Calculation (Included in Grand Total):
                         </p>
                         {invoiceTotalsBreakdown.isIntraState ? (
                           <>
                             <div className="flex justify-between text-slate-700">
-                              <span>Ref. CGST ({invoiceTotalsBreakdown.halfGstRate}%)</span>
+                              <span>CGST ({invoiceTotalsBreakdown.halfGstRate}%)</span>
                               <span className="font-mono">
                                 ₹ {formatINR(invoiceTotalsBreakdown.refCgst)}
                               </span>
                             </div>
                             <div className="flex justify-between text-slate-700">
-                              <span>Ref. SGST ({invoiceTotalsBreakdown.halfGstRate}%)</span>
+                              <span>SGST ({invoiceTotalsBreakdown.halfGstRate}%)</span>
                               <span className="font-mono">
                                 ₹ {formatINR(invoiceTotalsBreakdown.refSgst)}
                               </span>
@@ -2628,15 +2628,15 @@ export default function App() {
                           </>
                         ) : (
                           <div className="flex justify-between text-slate-700">
-                            <span>Ref. IGST ({invoiceTotalsBreakdown.effectiveGstRate}%)</span>
+                            <span>IGST ({invoiceTotalsBreakdown.effectiveGstRate}%)</span>
                             <span className="font-mono">
                               ₹ {formatINR(invoiceTotalsBreakdown.refIgst)}
                             </span>
                           </div>
                         )}
-                        <p className="text-[10px] italic text-black-600 pt-0.5">
-                          * GST of ₹{formatINR(invoiceTotalsBreakdown.refTotalGst)} is payable
-                          directly by recipient under RCM and excluded from Grand Total.
+                        <p className="text-[10px] italic text-slate-600 pt-0.5">
+                          * Declaration: We will not claim any Input Tax Credit (ITC) for the GST
+                          amount charged in this invoice.
                         </p>
                       </div>
 
@@ -2652,7 +2652,7 @@ export default function App() {
                   {/* Bank Details & Authorized Signatory */}
                   <div className="grid grid-cols-1 sm:grid-cols-12">
                     <div className="sm:col-span-7 p-3.5 sm:border-r border-b sm:border-b-0 border-slate-900 space-y-1 text-[11px]">
-                      <p className="font-bold uppercase text-[10px] text-black-600">
+                      <p className="font-bold uppercase text-[10px] text-slate-600">
                         Bank Details for NEFT / RTGS Payment:
                       </p>
                       <p>
@@ -2674,7 +2674,7 @@ export default function App() {
                       <p className="font-bold text-[11px]">For {SELLER_INFO.tradeName}</p>
                       <div className="pt-8">
                         <p className="font-bold text-[11px]">Authorized Signatory</p>
-                        <p className="text-[10px] text-black-600">
+                        <p className="text-[10px] text-slate-600">
                           Proprietor: {SELLER_INFO.proprietor}
                         </p>
                       </div>
@@ -2684,7 +2684,7 @@ export default function App() {
               </div>
             ) : (
               <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-3">
-                <p className="text-black-600 text-sm font-medium">
+                <p className="text-slate-600 text-sm font-medium">
                   No consolidated invoice selected yet.
                 </p>
                 <button
