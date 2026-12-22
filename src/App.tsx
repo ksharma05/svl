@@ -326,23 +326,9 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('new');
 
   // Persistent State
-  const [clients, setClients] = useState<Client[]>(() => {
-    try {
-      const saved = localStorage.getItem('svl_clients_v4');
-      return saved ? JSON.parse(saved) : INITIAL_CLIENTS;
-    } catch {
-      return INITIAL_CLIENTS;
-    }
-  });
+  const [clients, setClients] = useState<Client[]>([]);
 
-  const [trips, setTrips] = useState<TripEntry[]>(() => {
-    try {
-      const saved = localStorage.getItem('svl_trips_v4');
-      return saved ? JSON.parse(saved) : INITIAL_TRIPS;
-    } catch {
-      return INITIAL_TRIPS;
-    }
-  });
+  const [trips, setTrips] = useState<TripEntry[]>([]);
 
   const [settings, setSettings] = useState<AppSettings>(() => {
     try {
@@ -369,21 +355,7 @@ export default function App() {
     }
   });
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('svl_clients_v4', JSON.stringify(clients));
-    } catch (e) {
-      console.error(e);
-    }
-  }, [clients]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('svl_trips_v4', JSON.stringify(trips));
-    } catch (e) {
-      console.error(e);
-    }
-  }, [trips]);
+  
 
   useEffect(() => {
     try {
@@ -413,13 +385,57 @@ export default function App() {
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [isPushingLocal, setIsPushingLocal] = useState(false);
-
+  const applyTripsFromServer = (rawTrips: any[]) => {
+  const normalized: TripEntry[] = rawTrips
+    .filter((item) => item && (item.clientName || item.biltyNo || Number(item.weightMt) > 0))
+    .map((item: any, idx: number) => {
+      const weightMt = Number(item.weightMt ?? item.weight ?? 0);
+      const ratePerMt = Number(item.ratePerMt ?? item.rate ?? 0);
+      const baseFreight =
+        Number(item.baseFreight) ||
+        Math.round((weightMt * ratePerMt + Number.EPSILON) * 100) / 100;
+      const clientName = String(item.clientName || '').trim();
+      return {
+        id: item.id || `row-${item.rowIndex || idx + 2}`,
+        sheetRow: Number(item.sheetRow ?? item.rowIndex) || undefined,
+        billNo: String(item.billNo || '').trim(),
+        invoiceDate: String(item.invoiceDate || item.date || item.tripDate || '').trim(),
+        tripDate: String(item.tripDate || item.date || '').trim(),
+        clientName,
+        biltyNo: String(item.biltyNo || '').trim(),
+        partyInvoiceNo: String(item.partyInvoiceNo || '').trim(),
+        vehicleNo: String(item.vehicleNo || '').trim(),
+        from: String(item.from || '').trim(),
+        to: String(item.to || '').trim(),
+        material: String(item.material || '').trim(),
+        weightMt,
+        ratePerMt,
+        gstRate:
+          item.gstRate !== undefined && item.gstRate !== ''
+            ? Number(item.gstRate)
+            : settings.defaultGstRate,
+        paymentStatus: item.paymentStatus === 'Paid' ? 'Paid' : 'Unpaid',
+        enclosures: {
+          bilty: Boolean(item.enclosures?.bilty),
+          invoice: Boolean(item.enclosures?.invoice),
+          materialReceived: Boolean(item.enclosures?.materialReceived),
+          fastag: Boolean(item.enclosures?.fastag),
+          rcCopy: Boolean(item.enclosures?.rcCopy)
+        },
+        baseFreight,
+        clientStateCode: String(item.clientStateCode || '08').padStart(2, '0'),
+        pdfLink: String(item.pdfLink || '').trim() || undefined
+      };
+    });
+  setTrips(normalized);
+};
   // Automatically pull live Clients & Trips from Google Sheet on app load if configured
   useEffect(() => {
     if (settings.apiUrl.trim()) {
       syncFromGoogleSheet(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+   
   }, []);
 
   // ==========================================================================
@@ -1050,7 +1066,7 @@ export default function App() {
     }
   };
 
-  // Log Trip adds ONLY to Summary/Ledger (NO Bill # yet)
+ // Log Trip adds ONLY to Summary/Ledger (NO Bill # yet)
   const handleLogTripOnly = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedClientName) {
@@ -1061,6 +1077,11 @@ export default function App() {
     const r = parseFloat(ratePerMt);
     if (isNaN(w) || w <= 0 || isNaN(r) || r <= 0) {
       showToast('error', 'Enter valid Weight (MT) and Rate (₹/MT).');
+      return;
+    }
+    if (!settings.apiUrl.trim()) {
+      showToast('error', 'Set your Apps Script Web App URL in Settings first.');
+      setActiveTab('settings');
       return;
     }
 
@@ -1088,44 +1109,44 @@ export default function App() {
     };
 
     setIsLoggingTrip(true);
+    try {
+      const activeEnclosures = ENCLOSURE_OPTIONS.filter((opt) => enclosures[opt.key]).map(
+        (opt) => opt.label
+      );
+      const data = await postToAppsScript({
+        action: 'addTrip',
+        trip: {
+          ...newTrip,
+          date: newTrip.tripDate,
+          weight: newTrip.weightMt,
+          rate: newTrip.ratePerMt,
+          enclosures: activeEnclosures
+        }
+      });
 
-    if (settings.apiUrl.trim()) {
-      try {
-        const activeEnclosures = ENCLOSURE_OPTIONS.filter((opt) => enclosures[opt.key]).map(
-          (opt) => opt.label
-        );
-        const data = await postToAppsScript({
-          action: 'addTrip',
-          trip: {
-            ...newTrip,
-            date: newTrip.tripDate,
-            weight: newTrip.weightMt,
-            rate: newTrip.ratePerMt,
-            enclosures: activeEnclosures
-          }
-        });
-        const assignedRow = data.sheetRow || data.trip?.rowIndex;
-        if (assignedRow) newTrip.sheetRow = assignedRow;
-        showToast('success', 'Synced to Google Sheet: Trip logged to Invoices_DB & Summary.');
-      } catch (err: any) {
-        showToast('error', `Saved locally, but Google Sheet sync failed: ${err.message}`);
+      if (Array.isArray(data.trips)) {
+        applyTripsFromServer(data.trips);
+      } else {
+        await syncFromGoogleSheet(true);
       }
-    } else {
-      showToast('info', 'Saved locally only — Set Web App URL in Settings to sync to Sheet.');
-    }
 
-    setTrips((prev) => [newTrip, ...prev]);
-    setBiltyNo('');
-    setPartyInvoiceNo('');
-    setToLoc('');
-    setMaterial('');
-    setGstRate(settings.defaultGstRate ?? 18);
-    setIsLoggingTrip(false);
-    setActiveTab('summary');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+      setBiltyNo('');
+      setPartyInvoiceNo('');
+      setToLoc('');
+      setMaterial('');
+      setGstRate(settings.defaultGstRate ?? 18);
+      showToast('success', 'Synced to Google Sheet: Trip logged to Invoices_DB & Summary.');
+      setActiveTab('summary');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err: any) {
+      showToast('error', `Google Sheet sync failed: ${err.message}`);
+    } finally {
+      setIsLoggingTrip(false);
+    }
   };
 
   // Save Edited Trip (Summary tab)
+ // Save Edited Trip (Summary tab)
   const handleSaveEditTrip = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingTrip || !editForm) return;
@@ -1134,6 +1155,10 @@ export default function App() {
     const r = parseFloat(editForm.ratePerMt);
     if (isNaN(w) || w <= 0 || isNaN(r) || r <= 0) {
       showToast('error', 'Enter valid Weight (MT) and Rate (₹/MT).');
+      return;
+    }
+    if (!settings.apiUrl.trim()) {
+      showToast('error', 'Set your Apps Script Web App URL in Settings first.');
       return;
     }
 
@@ -1161,76 +1186,81 @@ export default function App() {
     };
 
     setIsUpdatingTrip(true);
+    try {
+      const activeEnclosures = ENCLOSURE_OPTIONS.filter(
+        (opt) => updatedTrip.enclosures[opt.key]
+      ).map((opt) => opt.label);
+      const data = await postToAppsScript({
+        action: 'updateTrip',
+        sheetRow: editingTrip.sheetRow,
+        rowIndex: editingTrip.sheetRow,
+        origClientName: editingTrip.clientName,
+        origBiltyNo: editingTrip.biltyNo,
+        origTripDate: editingTrip.tripDate,
+        trip: {
+          ...updatedTrip,
+          date: updatedTrip.tripDate,
+          weight: updatedTrip.weightMt,
+          rate: updatedTrip.ratePerMt,
+          enclosures: activeEnclosures
+        }
+      });
 
-    if (settings.apiUrl.trim()) {
-      try {
-        const activeEnclosures = ENCLOSURE_OPTIONS.filter(
-          (opt) => updatedTrip.enclosures[opt.key]
-        ).map((opt) => opt.label);
-        const data = await postToAppsScript({
-          action: 'updateTrip',
-          sheetRow: editingTrip.sheetRow,
-          rowIndex: editingTrip.sheetRow,
-          origClientName: editingTrip.clientName,
-          origBiltyNo: editingTrip.biltyNo,
-          origTripDate: editingTrip.tripDate,
-          trip: {
-            ...updatedTrip,
-            date: updatedTrip.tripDate,
-            weight: updatedTrip.weightMt,
-            rate: updatedTrip.ratePerMt,
-            enclosures: activeEnclosures
-          }
-        });
-        const assignedRow = data.sheetRow || data.trip?.rowIndex;
-        if (assignedRow) updatedTrip.sheetRow = assignedRow;
-        showToast(
-          'success',
-          updatedTrip.billNo
-            ? `Updated LR ${updatedTrip.biltyNo || updatedTrip.id}. Re-generate PDF for ${updatedTrip.billNo} if needed.`
-            : `Synced to Google Sheet: Trip LR ${updatedTrip.biltyNo || updatedTrip.id} updated.`
-        );
-      } catch (err: any) {
-        showToast('error', `Updated locally, but Google Sheet sync failed: ${err.message}`);
+      if (Array.isArray(data.trips)) {
+        applyTripsFromServer(data.trips);
+      } else {
+        await syncFromGoogleSheet(true);
       }
-    } else {
-      showToast('info', 'Trip updated locally only.');
-    }
 
-    setTrips((prev) => prev.map((t) => (t.id === editingTrip.id ? updatedTrip : t)));
-    setEditingTrip(null);
-    setEditForm(null);
-    setIsUpdatingTrip(false);
+      setEditingTrip(null);
+      setEditForm(null);
+      showToast(
+        'success',
+        updatedTrip.billNo
+          ? `Updated LR ${updatedTrip.biltyNo || updatedTrip.id}. Re-generate PDF for ${updatedTrip.billNo} if needed.`
+          : `Synced to Google Sheet: Trip LR ${updatedTrip.biltyNo || updatedTrip.id} updated.`
+      );
+    } catch (err: any) {
+      showToast('error', `Google Sheet update failed: ${err.message}`);
+    } finally {
+      setIsUpdatingTrip(false);
+    }
   };
 
-  // Confirm & Delete Trip (Summary tab)
+ // Confirm & Delete Trip (Summary tab)
   const handleConfirmDeleteTrip = async () => {
     if (!deletingTrip) return;
-
-    setIsDeletingTrip(true);
-    if (settings.apiUrl.trim()) {
-      try {
-        await postToAppsScript({
-          action: 'deleteTrip',
-          sheetRow: deletingTrip.sheetRow,
-          rowIndex: deletingTrip.sheetRow,
-          billNo: deletingTrip.billNo,
-          clientName: deletingTrip.clientName,
-          biltyNo: deletingTrip.biltyNo,
-          tripDate: deletingTrip.tripDate
-        });
-        showToast('success', `Deleted LR ${deletingTrip.biltyNo || deletingTrip.id} from Google Sheet.`);
-      } catch (err: any) {
-        showToast('error', `Removed locally, but Google Sheet delete failed: ${err.message}`);
-      }
-    } else {
-      showToast('info', 'Trip removed locally only.');
+    if (!settings.apiUrl.trim()) {
+      showToast('error', 'Set your Apps Script Web App URL in Settings first.');
+      return;
     }
 
-    setTrips((prev) => prev.filter((t) => t.id !== deletingTrip.id));
-    setSelectedTripIds((prev) => prev.filter((id) => id !== deletingTrip.id));
-    setDeletingTrip(null);
-    setIsDeletingTrip(false);
+    setIsDeletingTrip(true);
+    try {
+      const data = await postToAppsScript({
+        action: 'deleteTrip',
+        sheetRow: deletingTrip.sheetRow,
+        rowIndex: deletingTrip.sheetRow,
+        billNo: deletingTrip.billNo,
+        clientName: deletingTrip.clientName,
+        biltyNo: deletingTrip.biltyNo,
+        tripDate: deletingTrip.tripDate
+      });
+
+      if (Array.isArray(data.trips)) {
+        applyTripsFromServer(data.trips);
+      } else {
+        await syncFromGoogleSheet(true);
+      }
+
+      setSelectedTripIds((prev) => prev.filter((id) => id !== deletingTrip.id));
+      showToast('success', `Deleted LR ${deletingTrip.biltyNo || deletingTrip.id} from Google Sheet.`);
+      setDeletingTrip(null);
+    } catch (err: any) {
+      showToast('error', `Google Sheet delete failed: ${err.message}`);
+    } finally {
+      setIsDeletingTrip(false);
+    }
   };
 
   // Generate ONE Consolidated Invoice for Selected Trips in Summary
@@ -1377,29 +1407,34 @@ export default function App() {
     setShowQuickClientModal(false);
   };
 
-  const togglePaymentStatus = async (trip: TripEntry) => {
+ const togglePaymentStatus = async (trip: TripEntry) => {
+    if (!settings.apiUrl.trim()) {
+      showToast('error', 'Set your Apps Script Web App URL in Settings first.');
+      return;
+    }
     const nextStatus: 'Paid' | 'Unpaid' = trip.paymentStatus === 'Paid' ? 'Unpaid' : 'Paid';
 
-    setTrips((prev) =>
-      prev.map((item) => (item.id === trip.id ? { ...item, paymentStatus: nextStatus } : item))
-    );
+    try {
+      const data = await postToAppsScript({
+        action: 'updatePaymentStatus',
+        rowIndex: trip.sheetRow,
+        sheetRow: trip.sheetRow,
+        clientName: trip.clientName,
+        billNo: trip.billNo,
+        biltyNo: trip.biltyNo,
+        tripDate: trip.tripDate,
+        paymentStatus: nextStatus
+      });
 
-    if (settings.apiUrl.trim()) {
-      try {
-        await postToAppsScript({
-          action: 'updatePaymentStatus',
-          rowIndex: trip.sheetRow,
-          sheetRow: trip.sheetRow,
-          billNo: trip.billNo,
-          biltyNo: trip.biltyNo,
-          paymentStatus: nextStatus
-        });
-        showToast('success', `Synced to Google Sheet: Marked ${trip.biltyNo || trip.id} as ${nextStatus}.`);
-      } catch (err: any) {
-        showToast('error', `Updated locally, but Google Sheet sync failed: ${err.message}`);
+      if (Array.isArray(data.trips)) {
+        applyTripsFromServer(data.trips);
+      } else {
+        await syncFromGoogleSheet(true);
       }
-    } else {
-      showToast('info', `Marked as ${nextStatus} locally only.`);
+
+      showToast('success', `Synced to Google Sheet: Marked ${trip.biltyNo || trip.id} as ${nextStatus}.`);
+    } catch (err: any) {
+      showToast('error', `Google Sheet status update failed: ${err.message}`);
     }
   };
 
