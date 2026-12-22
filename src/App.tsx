@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   Clock,
   Search,
-  // ExternalLink,
   Share2,
   RefreshCw,
   Building2,
@@ -24,7 +23,9 @@ import {
   X,
   Lock,
   Layers,
-  UploadCloud
+  UploadCloud,
+  Pencil,
+  Trash2
 } from 'lucide-react';
 
 // ============================================================================
@@ -78,6 +79,8 @@ const GST_STATE_MAP: Record<string, string> = {
   '37': 'Andhra Pradesh'
 };
 
+const GST_SLABS = [0, 5, 12, 18, 28];
+
 const ENCLOSURE_OPTIONS = [
   { key: 'bilty', label: 'Bilty' },
   { key: 'invoice', label: 'Invoice' },
@@ -124,10 +127,10 @@ interface TripEntry {
   material: string;
   weightMt: number;
   ratePerMt: number;
-  gstRate: number; // Reference GST % for RCM display on invoice
+  gstRate: number;
   paymentStatus: 'Unpaid' | 'Paid';
   enclosures: Enclosures;
-  baseFreight: number; // Weight * Rate (GST-free payable total)
+  baseFreight: number;
   clientStateCode: string;
   pdfLink?: string;
 }
@@ -135,6 +138,7 @@ interface TripEntry {
 interface AppSettings {
   apiUrl: string;
   apiPin: string;
+  defaultGstRate: number;
   bankAccountName: string;
   bankBranch: string;
   bankAccountNo: string;
@@ -142,7 +146,7 @@ interface AppSettings {
 }
 
 // ============================================================================
-// UTILITIES: INDIAN RUPEE WORDS & FREIGHT/GST REFERENCE CALCULATIONS
+// UTILITIES: INDIAN RUPEE WORDS & FREIGHT/GST CALCULATIONS
 // ============================================================================
 function numberToIndianWords(amount: number): string {
   if (amount === null || amount === undefined || isNaN(amount)) return '';
@@ -211,10 +215,10 @@ function formatINR(val: number): string {
 }
 
 /**
- * Calculates Base Freight (payable) and Reference GST (for RCM display only).
- * Payable Grand Total is ALWAYS equal to Base Freight (GST is NOT added).
+ * Calculates Base Freight and GST (CGST/SGST for intra-state 08, IGST otherwise).
+ * Grand Total Payable = Base Freight + Total GST.
  */
-function calculateFreightAndRefGst(
+function calculateFreightAndGst(
   weightMt: number,
   ratePerMt: number,
   gstRate: number,
@@ -224,28 +228,28 @@ function calculateFreightAndRefGst(
   const normalizedCode = (clientStateCode || '').trim().padStart(2, '0');
   const isIntraState = normalizedCode === '08';
 
-  let refCgst = 0;
-  let refSgst = 0;
-  let refIgst = 0;
+  let cgst = 0;
+  let sgst = 0;
+  let igst = 0;
 
   if (baseFreight > 0 && gstRate > 0) {
     if (isIntraState) {
       const halfRate = gstRate / 2 / 100;
-      refCgst = Math.round((baseFreight * halfRate + Number.EPSILON) * 100) / 100;
-      refSgst = Math.round((baseFreight * halfRate + Number.EPSILON) * 100) / 100;
+      cgst = Math.round((baseFreight * halfRate + Number.EPSILON) * 100) / 100;
+      sgst = Math.round((baseFreight * halfRate + Number.EPSILON) * 100) / 100;
     } else if (normalizedCode && normalizedCode !== '00') {
-      refIgst = Math.round((baseFreight * (gstRate / 100) + Number.EPSILON) * 100) / 100;
+      igst = Math.round((baseFreight * (gstRate / 100) + Number.EPSILON) * 100) / 100;
     }
   }
 
-  const refTotalGst = Math.round((refCgst + refSgst + refIgst + Number.EPSILON) * 100) / 100;
+  const totalGst = Math.round((cgst + sgst + igst + Number.EPSILON) * 100) / 100;
   return {
     baseFreight,
-    refCgst,
-    refSgst,
-    refIgst,
-    refTotalGst,
-    payableTotal: baseFreight,
+    cgst,
+    sgst,
+    igst,
+    totalGst,
+    payableTotal: Math.round((baseFreight + totalGst + Number.EPSILON) * 100) / 100,
     isIntraState
   };
 }
@@ -270,10 +274,9 @@ function getEnclosureSummary(enc: Enclosures): string {
 }
 
 // ============================================================================
-// DEFAULT EMPTY STATE & SETTINGS (NO HARDCODED DUMMY DATA)
+// DEFAULT EMPTY STATE & SETTINGS
 // ============================================================================
 const INITIAL_CLIENTS: Client[] = [];
-
 const INITIAL_TRIPS: TripEntry[] = [];
 
 const getEnvVar = (viteValue: string | undefined, processKey: string, fallback = ''): string => {
@@ -289,7 +292,6 @@ const getEnvVar = (viteValue: string | undefined, processKey: string, fallback =
   return fallback;
 };
 
-// Direct property access (without ?.) allows Vite's build-time define plugin to statically inline values
 const ENV_API_URL =
   getEnvVar(import.meta.env.VITE_API_URL, 'VITE_API_URL') ||
   getEnvVar(import.meta.env.VITE_APPS_SCRIPT_URL, 'VITE_APPS_SCRIPT_URL') ||
@@ -302,6 +304,7 @@ const ENV_API_PIN =
 const DEFAULT_SETTINGS: AppSettings = {
   apiUrl: ENV_API_URL,
   apiPin: ENV_API_PIN,
+  defaultGstRate: 18,
   bankAccountName: 'SHREE VINAYAK LOGISTIC',
   bankBranch: 'HDFC, BK KAUL NAGAR',
   bankAccountNo: '50200126535101',
@@ -322,7 +325,7 @@ const NAV_TABS: { id: TabId; label: string; icon: React.ComponentType<{ classNam
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('new');
 
-  // Persistent State (starts clean; syncs live from Google Sheets)
+  // Persistent State
   const [clients, setClients] = useState<Client[]>(() => {
     try {
       const saved = localStorage.getItem('svl_clients_v4');
@@ -352,7 +355,10 @@ export default function App() {
         return {
           ...DEFAULT_SETTINGS,
           ...parsed,
-          // Always fall back to Vercel env vars if saved apiUrl/apiPin is blank
+          defaultGstRate:
+            parsed.defaultGstRate !== undefined && !isNaN(Number(parsed.defaultGstRate))
+              ? Number(parsed.defaultGstRate)
+              : DEFAULT_SETTINGS.defaultGstRate,
           apiUrl: (parsed.apiUrl || '').trim() || ENV_API_URL,
           apiPin: (parsed.apiPin || '').trim() || ENV_API_PIN
         };
@@ -417,7 +423,7 @@ export default function App() {
   }, []);
 
   // ==========================================================================
-  // TAB 1: LOG TRIP FORM STATE (NO BILL # ASSIGNED HERE)
+  // TAB 1: LOG TRIP FORM STATE
   // ==========================================================================
   const todayStr = new Date().toISOString().split('T')[0];
   const [tripDate, setTripDate] = useState<string>(todayStr);
@@ -428,6 +434,7 @@ export default function App() {
       setSelectedClientName(clients[0].name);
     }
   }, [clients, selectedClientName]);
+
   const [biltyNo, setBiltyNo] = useState<string>('');
   const [partyInvoiceNo, setPartyInvoiceNo] = useState<string>('');
   const [vehicleNo, setVehicleNo] = useState<string>('');
@@ -436,7 +443,7 @@ export default function App() {
   const [material, setMaterial] = useState<string>('');
   const [weightMt, setWeightMt] = useState<string>('25');
   const [ratePerMt, setRatePerMt] = useState<string>('1800');
-  const [gstRate, setGstRate] = useState<number>(5);
+  const [gstRate, setGstRate] = useState<number>(settings.defaultGstRate ?? 18);
   const [paymentStatus, setPaymentStatus] = useState<'Unpaid' | 'Paid'>('Unpaid');
   const [enclosures, setEnclosures] = useState<Enclosures>({
     bilty: true,
@@ -456,8 +463,60 @@ export default function App() {
     const w = parseFloat(weightMt) || 0;
     const r = parseFloat(ratePerMt) || 0;
     const code = activeClientObj?.stateCode || '08';
-    return calculateFreightAndRefGst(w, r, gstRate, code);
+    return calculateFreightAndGst(w, r, gstRate, code);
   }, [weightMt, ratePerMt, gstRate, activeClientObj]);
+
+  // ==========================================================================
+  // EDIT & DELETE TRIP MODAL STATE (SUMMARY TAB)
+  // ==========================================================================
+  const [editingTrip, setEditingTrip] = useState<TripEntry | null>(null);
+  const [editForm, setEditForm] = useState<{
+    tripDate: string;
+    clientName: string;
+    biltyNo: string;
+    partyInvoiceNo: string;
+    vehicleNo: string;
+    from: string;
+    to: string;
+    material: string;
+    weightMt: string;
+    ratePerMt: string;
+    gstRate: number;
+    paymentStatus: 'Unpaid' | 'Paid';
+    enclosures: Enclosures;
+  } | null>(null);
+  const [isUpdatingTrip, setIsUpdatingTrip] = useState(false);
+
+  const [deletingTrip, setDeletingTrip] = useState<TripEntry | null>(null);
+  const [isDeletingTrip, setIsDeletingTrip] = useState(false);
+
+  const openEditTripModal = (trip: TripEntry) => {
+    setEditingTrip(trip);
+    setEditForm({
+      tripDate: trip.tripDate,
+      clientName: trip.clientName,
+      biltyNo: trip.biltyNo,
+      partyInvoiceNo: trip.partyInvoiceNo,
+      vehicleNo: trip.vehicleNo,
+      from: trip.from,
+      to: trip.to,
+      material: trip.material,
+      weightMt: String(trip.weightMt),
+      ratePerMt: String(trip.ratePerMt),
+      gstRate: trip.gstRate,
+      paymentStatus: trip.paymentStatus,
+      enclosures: { ...trip.enclosures }
+    });
+  };
+
+  const editPreviewCalc = useMemo(() => {
+    if (!editForm) return null;
+    const w = parseFloat(editForm.weightMt) || 0;
+    const r = parseFloat(editForm.ratePerMt) || 0;
+    const matchedClient = clients.find((c) => c.name === editForm.clientName);
+    const code = matchedClient?.stateCode || editingTrip?.clientStateCode || '08';
+    return calculateFreightAndGst(w, r, editForm.gstRate, code);
+  }, [editForm, clients, editingTrip]);
 
   // ==========================================================================
   // TAB 2: ADD CLIENT FORM STATE
@@ -484,7 +543,7 @@ export default function App() {
   };
 
   // ==========================================================================
-  // TAB 3: SUMMARY & LEDGER FILTERS & MULTI-SELECT LOGIC (NO GST IN TOTALS)
+  // TAB 3: SUMMARY & LEDGER FILTERS & MULTI-SELECT LOGIC (BASE FREIGHT TOTALS)
   // ==========================================================================
   const [searchQuery, setSearchQuery] = useState('');
   const [filterClient, setFilterClient] = useState('ALL');
@@ -534,7 +593,7 @@ export default function App() {
     return { totalTrips, totalWeight, totalBaseFreight, paidFreight, unpaidFreight };
   }, [trips]);
 
-  // Client-Wise Balance Breakdown (STRICTLY Base Freight — NO GST)
+  // Client-Wise Balance Breakdown (Base Freight — NO GST)
   const clientWiseSummary = useMemo(() => {
     const map = new Map<
       string,
@@ -652,23 +711,23 @@ export default function App() {
     const isIntraState = stateCode === '08';
 
     let subTotalFreight = 0;
-    let refCgst = 0;
-    let refSgst = 0;
-    let refIgst = 0;
+    let totalCgst = 0;
+    let totalSgst = 0;
+    let totalIgst = 0;
 
     activeConsolidatedInvoice.trips.forEach((t) => {
-      const calc = calculateFreightAndRefGst(t.weightMt, t.ratePerMt, t.gstRate, stateCode);
+      const calc = calculateFreightAndGst(t.weightMt, t.ratePerMt, t.gstRate, stateCode);
       subTotalFreight = Math.round((subTotalFreight + calc.baseFreight) * 100) / 100;
-      refCgst = Math.round((refCgst + calc.refCgst) * 100) / 100;
-      refSgst = Math.round((refSgst + calc.refSgst) * 100) / 100;
-      refIgst = Math.round((refIgst + calc.refIgst) * 100) / 100;
+      totalCgst = Math.round((totalCgst + calc.cgst) * 100) / 100;
+      totalSgst = Math.round((totalSgst + calc.sgst) * 100) / 100;
+      totalIgst = Math.round((totalIgst + calc.igst) * 100) / 100;
     });
 
-    const refTotalGst = Math.round((refCgst + refSgst + refIgst) * 100) / 100;
+    const totalGst = Math.round((totalCgst + totalSgst + totalIgst) * 100) / 100;
     const effectiveGstRate =
       subTotalFreight > 0
-        ? Math.round((refTotalGst / subTotalFreight) * 10000) / 100
-        : activeConsolidatedInvoice.trips[0]?.gstRate ?? 5;
+        ? Math.round((totalGst / subTotalFreight) * 10000) / 100
+        : activeConsolidatedInvoice.trips[0]?.gstRate ?? settings.defaultGstRate;
     const halfGstRate = Math.round((effectiveGstRate / 2) * 100) / 100;
 
     const mergedEnclosures: Enclosures = {
@@ -686,16 +745,15 @@ export default function App() {
       effectiveGstRate,
       halfGstRate,
       subTotalFreight,
-      refCgst,
-      refSgst,
-      refIgst,
-      refTotalGst,
-      // Payable Grand Total INCLUDES GST (CGST + SGST / IGST)
-      grandTotalPayable: Math.round((subTotalFreight + refTotalGst) * 100) / 100,
+      cgst: totalCgst,
+      sgst: totalSgst,
+      igst: totalIgst,
+      totalGst,
+      grandTotalPayable: Math.round((subTotalFreight + totalGst) * 100) / 100,
       mergedEnclosures,
       pdfLink: activeConsolidatedInvoice.trips.find((t) => t.pdfLink)?.pdfLink
     };
-  }, [activeConsolidatedInvoice, clients, activeClientObj]);
+  }, [activeConsolidatedInvoice, clients, activeClientObj, settings.defaultGstRate]);
 
   // ==========================================================================
   // API SYNC & ACTIONS
@@ -780,13 +838,13 @@ export default function App() {
           const weightMt = Number(item.weightMt ?? item.weight ?? 0);
           const ratePerMt = Number(item.ratePerMt ?? item.rate ?? 0);
           const baseFreight =
-            Number(item.baseFreight) || Math.round((weightMt * ratePerMt + Number.EPSILON) * 100) / 100;
+            Number(item.baseFreight) ||
+            Math.round((weightMt * ratePerMt + Number.EPSILON) * 100) / 100;
           const clientName = String(item.clientName || '').trim();
           const tripDateVal = String(item.tripDate || item.date || '').trim();
           const biltyVal = String(item.biltyNo || '').trim();
           const vehicleVal = String(item.vehicleNo || '').trim();
 
-          // Skip blank rows or duplicate rows in the sheet
           if (!clientName && !biltyVal && weightMt === 0) return;
           const dedupeKey = `${clientName.toLowerCase()}|${tripDateVal}|${biltyVal.toLowerCase()}|${vehicleVal.toLowerCase()}|${weightMt}`;
           if (seenTripKeys.has(dedupeKey)) return;
@@ -826,7 +884,10 @@ export default function App() {
             material: String(item.material || '').trim(),
             weightMt,
             ratePerMt,
-            gstRate: Number(item.gstRate ?? 5),
+            gstRate:
+              item.gstRate !== undefined && item.gstRate !== ''
+                ? Number(item.gstRate)
+                : settings.defaultGstRate,
             paymentStatus: item.paymentStatus === 'Paid' ? 'Paid' : 'Unpaid',
             enclosures: encObj,
             baseFreight,
@@ -840,9 +901,9 @@ export default function App() {
         const firstBill = normalizedTrips.find((t: TripEntry) => t.billNo);
         if (firstBill) setActiveInvoiceBillNo(firstBill.billNo);
       }
-      showToast('success', 'Synced to Google Sheet: latest clients & trips loaded!');
+      if (!silent) showToast('success', 'Synced to Google Sheet: latest clients & trips loaded!');
     } catch (err: any) {
-      showToast('error', `Google Sheet sync error: ${err.message || 'Check Web App URL & PIN'}`);
+      if (!silent) showToast('error', `Google Sheet sync error: ${err.message || 'Check Web App URL & PIN'}`);
     } finally {
       setIsSyncing(false);
     }
@@ -864,7 +925,6 @@ export default function App() {
     }
   };
 
-  // Push all locally stored clients, trips, and consolidated bills to Google Sheet
   const pushLocalDataToSheet = async () => {
     if (!settings.apiUrl.trim()) {
       showToast('error', 'Set your Apps Script Web App URL in Settings first.');
@@ -877,7 +937,6 @@ export default function App() {
     let syncedTripsCount = 0;
 
     try {
-      // 1. Fetch remote state to avoid duplicating existing clients/trips
       const url = new URL(settings.apiUrl.trim());
       url.searchParams.set('action', 'getAllData');
       if (settings.apiPin.trim()) {
@@ -896,7 +955,6 @@ export default function App() {
       );
       const remoteTrips: any[] = remoteData.trips || remoteData.invoices || [];
 
-      // 2. Push any local-only clients
       for (const client of clients) {
         if (!remoteClientNames.has(client.name.trim().toLowerCase())) {
           await postToAppsScript({
@@ -907,7 +965,6 @@ export default function App() {
         }
       }
 
-      // 3. Push any local-only trips (not yet assigned a sheetRow or missing on remote)
       const updatedTrips = [...trips];
       for (let i = 0; i < updatedTrips.length; i++) {
         const localTrip = updatedTrips[i];
@@ -943,7 +1000,6 @@ export default function App() {
         }
       }
 
-      // 4. For any locally billed trips whose Bill # isn't linked on remote yet, trigger consolidated upsert
       const localBillsMap = new Map<string, TripEntry[]>();
       updatedTrips.forEach((t) => {
         if (!t.billNo) return;
@@ -994,7 +1050,7 @@ export default function App() {
     }
   };
 
-  // Requirement 1: Log Trip adds ONLY to Summary/Ledger (NO Bill # yet)
+  // Log Trip adds ONLY to Summary/Ledger (NO Bill # yet)
   const handleLogTripOnly = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedClientName) {
@@ -1013,7 +1069,7 @@ export default function App() {
 
     const newTrip: TripEntry = {
       id: 't_' + Date.now(),
-      billNo: '', // Intentionally unbilled until selected in Summary
+      billNo: '',
       tripDate,
       clientName: selectedClientName,
       biltyNo: biltyNo.trim(),
@@ -1063,12 +1119,121 @@ export default function App() {
     setPartyInvoiceNo('');
     setToLoc('');
     setMaterial('');
+    setGstRate(settings.defaultGstRate ?? 18);
     setIsLoggingTrip(false);
     setActiveTab('summary');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Requirement 4: Generate ONE Consolidated Invoice for Selected Trips in Summary
+  // Save Edited Trip (Summary tab)
+  const handleSaveEditTrip = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTrip || !editForm) return;
+
+    const w = parseFloat(editForm.weightMt);
+    const r = parseFloat(editForm.ratePerMt);
+    if (isNaN(w) || w <= 0 || isNaN(r) || r <= 0) {
+      showToast('error', 'Enter valid Weight (MT) and Rate (₹/MT).');
+      return;
+    }
+
+    const matchedClient = clients.find((c) => c.name === editForm.clientName);
+    const clientStateCode = matchedClient?.stateCode || editingTrip.clientStateCode || '08';
+    const baseFreight = Math.round((w * r + Number.EPSILON) * 100) / 100;
+
+    const updatedTrip: TripEntry = {
+      ...editingTrip,
+      tripDate: editForm.tripDate,
+      clientName: editForm.clientName,
+      biltyNo: editForm.biltyNo.trim(),
+      partyInvoiceNo: editForm.partyInvoiceNo.trim(),
+      vehicleNo: editForm.vehicleNo.trim().toUpperCase(),
+      from: editForm.from.trim(),
+      to: editForm.to.trim(),
+      material: editForm.material.trim(),
+      weightMt: w,
+      ratePerMt: r,
+      gstRate: editForm.gstRate,
+      paymentStatus: editForm.paymentStatus,
+      enclosures: { ...editForm.enclosures },
+      baseFreight,
+      clientStateCode
+    };
+
+    setIsUpdatingTrip(true);
+
+    if (settings.apiUrl.trim()) {
+      try {
+        const activeEnclosures = ENCLOSURE_OPTIONS.filter(
+          (opt) => updatedTrip.enclosures[opt.key]
+        ).map((opt) => opt.label);
+        const data = await postToAppsScript({
+          action: 'updateTrip',
+          sheetRow: editingTrip.sheetRow,
+          rowIndex: editingTrip.sheetRow,
+          origClientName: editingTrip.clientName,
+          origBiltyNo: editingTrip.biltyNo,
+          origTripDate: editingTrip.tripDate,
+          trip: {
+            ...updatedTrip,
+            date: updatedTrip.tripDate,
+            weight: updatedTrip.weightMt,
+            rate: updatedTrip.ratePerMt,
+            enclosures: activeEnclosures
+          }
+        });
+        const assignedRow = data.sheetRow || data.trip?.rowIndex;
+        if (assignedRow) updatedTrip.sheetRow = assignedRow;
+        showToast(
+          'success',
+          updatedTrip.billNo
+            ? `Updated LR ${updatedTrip.biltyNo || updatedTrip.id}. Re-generate PDF for ${updatedTrip.billNo} if needed.`
+            : `Synced to Google Sheet: Trip LR ${updatedTrip.biltyNo || updatedTrip.id} updated.`
+        );
+      } catch (err: any) {
+        showToast('error', `Updated locally, but Google Sheet sync failed: ${err.message}`);
+      }
+    } else {
+      showToast('info', 'Trip updated locally only.');
+    }
+
+    setTrips((prev) => prev.map((t) => (t.id === editingTrip.id ? updatedTrip : t)));
+    setEditingTrip(null);
+    setEditForm(null);
+    setIsUpdatingTrip(false);
+  };
+
+  // Confirm & Delete Trip (Summary tab)
+  const handleConfirmDeleteTrip = async () => {
+    if (!deletingTrip) return;
+
+    setIsDeletingTrip(true);
+    if (settings.apiUrl.trim()) {
+      try {
+        await postToAppsScript({
+          action: 'deleteTrip',
+          sheetRow: deletingTrip.sheetRow,
+          rowIndex: deletingTrip.sheetRow,
+          billNo: deletingTrip.billNo,
+          clientName: deletingTrip.clientName,
+          biltyNo: deletingTrip.biltyNo,
+          tripDate: deletingTrip.tripDate
+        });
+        showToast('success', `Deleted LR ${deletingTrip.biltyNo || deletingTrip.id} from Google Sheet.`);
+      } catch (err: any) {
+        showToast('error', `Removed locally, but Google Sheet delete failed: ${err.message}`);
+      }
+    } else {
+      showToast('info', 'Trip removed locally only.');
+    }
+
+    setTrips((prev) => prev.filter((t) => t.id !== deletingTrip.id));
+    setSelectedTripIds((prev) => prev.filter((id) => id !== deletingTrip.id));
+    setDeletingTrip(null);
+    setIsDeletingTrip(false);
+  };
+
+  // Generate ONE Consolidated Invoice for Selected Trips in Summary
   const handleGenerateConsolidatedInvoice = async () => {
     if (selectedTripsList.length === 0 || !lockedSelectionClient) return;
 
@@ -1077,11 +1242,10 @@ export default function App() {
 
     setIsGeneratingInvoice(true);
     let drivePdfUrl = '';
-    let updatedSheetRows: Record<string, number> = {};
+    const updatedSheetRows: Record<string, number> = {};
 
     if (settings.apiUrl.trim()) {
       try {
-        // Ensure any local-only selected trips are inserted into Invoices_DB first if sheetRow is missing
         const preparedTrips: any[] = [];
         for (const t of selectedTripsList) {
           const activeEnclosures = ENCLOSURE_OPTIONS.filter((opt) => t.enclosures[opt.key]).map(
@@ -1243,12 +1407,12 @@ export default function App() {
     if (!activeConsolidatedInvoice || !invoiceTotalsBreakdown) return;
     const text =
       `*${SELLER_INFO.tradeName}*\n` +
-      `Consolidated Tax Invoice (GTA - RCM): *${activeConsolidatedInvoice.billNo}*\n` +
+      `Consolidated Tax Invoice: *${activeConsolidatedInvoice.billNo}*\n` +
       `Date: ${activeConsolidatedInvoice.invoiceDate}\n` +
       `Client: ${activeConsolidatedInvoice.clientName}\n` +
       `Trips Included: ${activeConsolidatedInvoice.trips.length}\n` +
       `Grand Total Payable (Incl. GST): *₹${formatINR(invoiceTotalsBreakdown.grandTotalPayable)}*\n` +
-      `GST Included: ₹${formatINR(invoiceTotalsBreakdown.refTotalGst)}` +
+      `GST Included (${invoiceTotalsBreakdown.effectiveGstRate}%): ₹${formatINR(invoiceTotalsBreakdown.totalGst)}` +
       (invoiceTotalsBreakdown.pdfLink ? `\nPDF Link: ${invoiceTotalsBreakdown.pdfLink}` : '');
 
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
@@ -1259,7 +1423,6 @@ export default function App() {
   // ==========================================================================
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 pb-28 md:pb-12">
-      {/* Custom Styles for Mobile Scrollbar Hide & Clean A4 Print */}
       <style>{`
         .no-scrollbar::-webkit-scrollbar {
           display: none;
@@ -1297,7 +1460,7 @@ export default function App() {
       `}</style>
 
       {/* ======================================================================
-          STICKY TOP HEADER (MOBILE SCROLLABLE TAB BAR + DESKTOP TAB BAR)
+          STICKY TOP HEADER
          ====================================================================== */}
       <header className="bg-slate-900 text-white sticky top-0 z-40 shadow-md print:hidden">
         <div className="max-w-6xl mx-auto px-3 sm:px-4 py-2.5 flex items-center justify-between">
@@ -1310,7 +1473,7 @@ export default function App() {
                 Shree Vinayak Logistic
               </h1>
               <p className="text-[11px] text-slate-400 truncate">
-                GSTIN: {SELLER_INFO.gstin} • GTA Freight & RCM Billing
+                GSTIN: {SELLER_INFO.gstin} • Freight & GST Billing
               </p>
             </div>
           </div>
@@ -1354,7 +1517,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* Mobile Horizontally Scrollable Top Tab Bar */}
+        {/* Mobile Top Tab Bar */}
         <div className="md:hidden bg-slate-800 border-t border-slate-700/80 px-2 py-1.5">
           <div className="flex overflow-x-auto no-scrollbar gap-1">
             {NAV_TABS.map((tab) => {
@@ -1378,7 +1541,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* Desktop Horizontal Tab Bar */}
+        {/* Desktop Tab Bar */}
         <nav className="hidden md:flex bg-slate-800 border-t border-slate-700">
           <div className="max-w-6xl mx-auto px-4 flex gap-2 w-full">
             {NAV_TABS.map((tab) => {
@@ -1425,7 +1588,7 @@ export default function App() {
           MAIN CONTENT AREA
          ====================================================================== */}
       <main className="max-w-6xl mx-auto px-3 sm:px-4 py-4 sm:py-6">
-        {/* Local-Only / Offline Sync Banner */}
+        {/* Sync Status Banner */}
         <div className="mb-4 print:hidden">
           {!settings.apiUrl.trim() ? (
             <div className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
@@ -1469,7 +1632,7 @@ export default function App() {
         </div>
 
         {/* ====================================================================
-            TAB 1: LOG TRIP (ADDS ONLY TO SUMMARY / LEDGER — NO BILL # YET)
+            TAB 1: LOG TRIP
            ==================================================================== */}
         {activeTab === 'new' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -1524,6 +1687,7 @@ export default function App() {
                     onChange={(e) => setSelectedClientName(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white focus:ring-2 focus:ring-amber-500 outline-none"
                   >
+                    {clients.length === 0 && <option value="">Add a client first...</option>}
                     {clients.map((c) => (
                       <option key={c.id} value={c.name}>
                         {c.name} ({c.state} - {c.stateCode})
@@ -1614,7 +1778,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Weight, Rate, Reference GST %, Payment Status */}
+              {/* Weight, Rate, GST %, Payment Status */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1647,17 +1811,18 @@ export default function App() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Ref. GST % (RCM)
+                    GST Rate (%)
                   </label>
                   <select
                     value={gstRate}
                     onChange={(e) => setGstRate(Number(e.target.value))}
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-amber-500 outline-none"
                   >
-                    <option value={5}>5% (GTA RCM)</option>
-                    <option value={12}>12%</option>
-                    <option value={18}>18%</option>
-                    <option value={0}>0%</option>
+                    {GST_SLABS.map((slab) => (
+                      <option key={slab} value={slab}>
+                        {slab}%{slab === settings.defaultGstRate ? ' (Default)' : ''}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
@@ -1720,7 +1885,7 @@ export default function App() {
               </button>
             </form>
 
-            {/* Live Base Freight & RCM GST Reference Preview Card */}
+            {/* Live Base Freight & GST Preview Card */}
             <div className="lg:col-span-5">
               <div className="bg-slate-900 text-white rounded-2xl p-5 sm:p-6 shadow-md space-y-4">
                 <div className="flex items-center justify-between border-b border-slate-800 pb-3">
@@ -1740,48 +1905,54 @@ export default function App() {
                   </span>
                 </div>
 
-                {/* Primary Payable Base Freight (Excludes GST) */}
-                <div className="bg-slate-800/90 rounded-xl p-4 border border-amber-500/30">
-                  <p className="text-[11px] uppercase tracking-wider text-amber-400 font-semibold">
-                    Base Freight Payable (Added to Summary)
+                {/* Primary Base Freight */}
+                <div className="bg-slate-800/90 rounded-xl p-4 border border-slate-700/80">
+                  <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                    Base Freight (Summary Ledger)
                   </p>
-                  <p className="text-3xl font-bold font-mono text-white mt-1">
+                  <p className="text-2xl font-bold font-mono text-white mt-1">
                     ₹ {formatINR(liveTripCalc.baseFreight)}
                   </p>
                   <p className="text-xs text-slate-400 mt-1">
-                    {weightMt || 0} MT × ₹{ratePerMt || 0}/MT (GST excluded from receivable)
+                    {weightMt || 0} MT × ₹{ratePerMt || 0}/MT
                   </p>
                 </div>
 
-                {/* Reference GST Box (Not added to total) */}
+                {/* GST Breakdown */}
                 <div className="bg-slate-800/50 rounded-xl p-3.5 border border-slate-700/70 space-y-2 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-slate-300">
-                      Reference GST ({gstRate}% RCM)
+                      GST Calculation ({gstRate}%)
                     </span>
-                    <span className="text-[10px] px-2 py-0.5 rounded bg-slate-700 text-slate-300">
-                      Not Added to Total
+                    <span className="font-mono text-slate-200">
+                      ₹ {formatINR(liveTripCalc.totalGst)}
                     </span>
                   </div>
 
                   {liveTripCalc.isIntraState ? (
                     <div className="flex justify-between text-slate-400 font-mono">
                       <span>
-                        CGST {(gstRate / 2).toFixed(1)}%: ₹{formatINR(liveTripCalc.refCgst)}
+                        CGST {gstRate / 2}%: ₹{formatINR(liveTripCalc.cgst)}
                       </span>
                       <span>
-                        SGST {(gstRate / 2).toFixed(1)}%: ₹{formatINR(liveTripCalc.refSgst)}
+                        SGST {gstRate / 2}%: ₹{formatINR(liveTripCalc.sgst)}
                       </span>
                     </div>
                   ) : (
                     <div className="flex justify-between text-slate-400 font-mono">
                       <span>IGST {gstRate}%:</span>
-                      <span>₹{formatINR(liveTripCalc.refIgst)}</span>
+                      <span>₹{formatINR(liveTripCalc.igst)}</span>
                     </div>
                   )}
-                  <p className="text-[11px] text-slate-400 leading-relaxed pt-1 border-t border-slate-700/60">
-                    Shown on the generated invoice for recipient RCM compliance; excluded from the
-                    payable Grand Total.
+                </div>
+
+                {/* Total Payable Inclusive of GST */}
+                <div className="bg-amber-500/15 rounded-xl p-4 border border-amber-500/40">
+                  <p className="text-[11px] uppercase tracking-wider text-amber-400 font-semibold">
+                    Invoice Total Payable (Incl. GST)
+                  </p>
+                  <p className="text-3xl font-bold font-mono text-white mt-1">
+                    ₹ {formatINR(liveTripCalc.payableTotal)}
                   </p>
                 </div>
 
@@ -1940,11 +2111,11 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            TAB 3: SUMMARY & LEDGER (GST-FREE TOTALS + MULTI-SELECT BILLING)
+            TAB 3: SUMMARY & LEDGER (EDIT + DELETE + MULTI-SELECT BILLING)
            ==================================================================== */}
         {activeTab === 'summary' && (
           <div className="space-y-5">
-            {/* Summary Metric Cards — STRICTLY BASE FREIGHT (NO GST) */}
+            {/* Summary Metric Cards — BASE FREIGHT */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
                 <p className="text-xs font-semibold text-slate-500">Total Trips Logged</p>
@@ -1969,7 +2140,7 @@ export default function App() {
                 <p className="text-lg sm:text-2xl font-bold text-emerald-700 mt-1 font-mono">
                   ₹{formatINR(summaryStats.paidFreight)}
                 </p>
-                <p className="text-[11px] text-slate-500 mt-0.5">Without GST</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">Base Freight</p>
               </div>
 
               <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
@@ -1977,11 +2148,11 @@ export default function App() {
                 <p className="text-lg sm:text-2xl font-bold text-amber-700 mt-1 font-mono">
                   ₹{formatINR(summaryStats.unpaidFreight)}
                 </p>
-                <p className="text-[11px] text-slate-500 mt-0.5">Without GST</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">Base Freight</p>
               </div>
             </div>
 
-            {/* Client-Wise Balance Breakdown (GST-Free Base Freight) */}
+            {/* Client-Wise Balance Breakdown */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
               <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
                 <h3 className="font-bold text-sm text-slate-900">
@@ -2022,6 +2193,13 @@ export default function App() {
                         </td>
                       </tr>
                     ))}
+                    {clientWiseSummary.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-6 text-center text-slate-400 text-xs">
+                          No trips logged yet.
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -2035,7 +2213,7 @@ export default function App() {
                     Trip Ledger ({filteredTrips.length})
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Tick one or more trips for the same client to generate ONE consolidated invoice
+                    Edit, delete, or tick trips for the same client to generate ONE consolidated invoice
                   </p>
                 </div>
 
@@ -2112,7 +2290,7 @@ export default function App() {
                 </div>
               )}
 
-              {/* Mobile Trip Cards (md:hidden) */}
+              {/* Mobile Trip Cards */}
               <div className="md:hidden space-y-3 pt-1">
                 {filteredTrips.map((t) => {
                   const isChecked = selectedTripIds.includes(t.id);
@@ -2165,6 +2343,9 @@ export default function App() {
                                   Unbilled
                                 </span>
                               )}
+                              <span className="text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200 px-1.5 py-0.5 rounded">
+                                GST {t.gstRate}%
+                              </span>
                             </div>
                             <p className="font-semibold text-xs text-slate-800 mt-0.5">
                               {t.clientName}
@@ -2203,8 +2384,11 @@ export default function App() {
                         </span>
                       </div>
 
-                      {t.billNo && (
-                        <div className="flex gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
+                      <div
+                        className="flex flex-wrap gap-2 pt-1"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {t.billNo && (
                           <button
                             type="button"
                             onClick={() => {
@@ -2213,10 +2397,24 @@ export default function App() {
                             }}
                             className="flex-1 py-1.5 px-3 bg-slate-900 text-white rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                           >
-                            <Printer className="w-3.5 h-3.5" /> Open Invoice {t.billNo}
+                            <Printer className="w-3.5 h-3.5" /> Invoice {t.billNo}
                           </button>
-                        </div>
-                      )}
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openEditTripModal(t)}
+                          className="py-1.5 px-3 bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+                        >
+                          <Pencil className="w-3.5 h-3.5" /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeletingTrip(t)}
+                          className="py-1.5 px-3 bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Delete
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -2227,7 +2425,7 @@ export default function App() {
                 )}
               </div>
 
-              {/* Desktop Multi-Select Table (hidden md:block) */}
+              {/* Desktop Table */}
               <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
@@ -2239,6 +2437,7 @@ export default function App() {
                       <th className="px-3 py-3">Billing Status</th>
                       <th className="px-3 py-3 text-right">Freight (Excl. GST)</th>
                       <th className="px-3 py-3">Payment</th>
+                      <th className="px-3 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -2288,7 +2487,7 @@ export default function App() {
                           <td className="px-3 py-3">
                             <div className="font-medium text-slate-900">{t.clientName}</div>
                             <div className="text-xs text-slate-500">
-                              {t.weightMt} MT @ ₹{t.ratePerMt}
+                              {t.weightMt} MT @ ₹{t.ratePerMt} • GST {t.gstRate}%
                             </div>
                           </td>
                           <td className="px-3 py-3">
@@ -2344,12 +2543,35 @@ export default function App() {
                               {t.paymentStatus}
                             </button>
                           </td>
+                          <td
+                            className="px-3 py-3 text-right whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openEditTripModal(t)}
+                                title="Edit Trip"
+                                className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-200 hover:text-slate-900 transition"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingTrip(t)}
+                                title="Delete Trip"
+                                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-100 transition"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
                         </tr>
                       );
                     })}
                     {filteredTrips.length === 0 && (
                       <tr>
-                        <td colSpan={7} className="px-4 py-8 text-center text-slate-400 text-sm">
+                        <td colSpan={8} className="px-4 py-8 text-center text-slate-400 text-sm">
                           No matching trips found.
                         </td>
                       </tr>
@@ -2362,11 +2584,10 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            TAB 4: CONSOLIDATED A4 TAX INVOICE (SHOWS GST REF, EXCLUDES FROM TOTAL)
+            TAB 4: CONSOLIDATED A4 TAX INVOICE
            ==================================================================== */}
         {activeTab === 'invoice' && (
           <div className="space-y-4">
-            {/* Top Bill Selector & Print Bar (Hidden during print) */}
             <div className="max-w-[210mm] mx-auto bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
               <div className="flex-1 min-w-0">
                 <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
@@ -2425,7 +2646,6 @@ export default function App() {
               )}
             </div>
 
-            {/* Crisp A4 Consolidated Tax Invoice Sheet */}
             {activeConsolidatedInvoice && invoiceTotalsBreakdown ? (
               <div
                 id="a4-invoice-sheet"
@@ -2470,7 +2690,7 @@ export default function App() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 border-b border-slate-900">
                     <div className="p-3.5 sm:border-r border-b sm:border-b-0 border-slate-900 space-y-1">
                       <p className="text-[10px] font-bold uppercase text-slate-500">
-                        Billed To (Recipient Liable to Pay GST under RCM):
+                        Billed To:
                       </p>
                       <p className="font-bold text-sm text-slate-900">
                         {activeConsolidatedInvoice.clientName}
@@ -2514,7 +2734,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Multi-Row Consolidated Freight Particulars Table (No HSN/SAC column) */}
+                  {/* Multi-Row Consolidated Freight Particulars Table */}
                   <div className="overflow-x-auto">
                     <table className="w-full border-collapse text-[11px] table-fixed">
                       <thead>
@@ -2606,23 +2826,22 @@ export default function App() {
                         </span>
                       </div>
 
-                      {/* GST Breakdown — Included in Grand Total */}
                       <div className="bg-slate-50 px-3 py-2 border-b border-slate-900 space-y-1">
                         <p className="text-[10px] font-bold uppercase text-slate-700">
-                          GST Calculation:
+                          GST Calculation (Included in Grand Total):
                         </p>
                         {invoiceTotalsBreakdown.isIntraState ? (
                           <>
                             <div className="flex justify-between text-slate-700">
                               <span>CGST ({invoiceTotalsBreakdown.halfGstRate}%)</span>
                               <span className="font-mono">
-                                ₹ {formatINR(invoiceTotalsBreakdown.refCgst)}
+                                ₹ {formatINR(invoiceTotalsBreakdown.cgst)}
                               </span>
                             </div>
                             <div className="flex justify-between text-slate-700">
                               <span>SGST ({invoiceTotalsBreakdown.halfGstRate}%)</span>
                               <span className="font-mono">
-                                ₹ {formatINR(invoiceTotalsBreakdown.refSgst)}
+                                ₹ {formatINR(invoiceTotalsBreakdown.sgst)}
                               </span>
                             </div>
                           </>
@@ -2630,12 +2849,12 @@ export default function App() {
                           <div className="flex justify-between text-slate-700">
                             <span>IGST ({invoiceTotalsBreakdown.effectiveGstRate}%)</span>
                             <span className="font-mono">
-                              ₹ {formatINR(invoiceTotalsBreakdown.refIgst)}
+                              ₹ {formatINR(invoiceTotalsBreakdown.igst)}
                             </span>
                           </div>
                         )}
                         <p className="text-[10px] italic text-slate-600 pt-0.5">
-                          * Declaration: We will not claim any Input Tax Credit (ITC) for the GST
+                          Declaration: We will not claim any Input Tax Credit (ITC) for the GST
                           amount charged in this invoice.
                         </p>
                       </div>
@@ -2700,7 +2919,7 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            TAB 5: SETTINGS (GOOGLE SHEET API & BANK SETUP)
+            TAB 5: SETTINGS (API, DEFAULT GST %, BANK SETUP)
            ==================================================================== */}
         {activeTab === 'settings' && (
           <div className="max-w-2xl mx-auto space-y-5">
@@ -2738,16 +2957,38 @@ export default function App() {
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  API Security PIN (Default: SVL2026)
-                </label>
-                <input
-                  type="text"
-                  value={settings.apiPin}
-                  onChange={(e) => setSettings({ ...settings, apiPin: e.target.value })}
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono focus:ring-2 focus:ring-amber-500 outline-none"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    API Security PIN (Default: SVL2026)
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.apiPin}
+                    onChange={(e) => setSettings({ ...settings, apiPin: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono focus:ring-2 focus:ring-amber-500 outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Default GST Rate (%) for New Trips
+                  </label>
+                  <select
+                    value={settings.defaultGstRate}
+                    onChange={(e) => {
+                      const nextRate = Number(e.target.value);
+                      setSettings({ ...settings, defaultGstRate: nextRate });
+                      setGstRate(nextRate);
+                    }}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white focus:ring-2 focus:ring-amber-500 outline-none"
+                  >
+                    {GST_SLABS.map((slab) => (
+                      <option key={slab} value={slab}>
+                        {slab}%{slab === 18 ? ' (Standard)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div className="flex flex-wrap gap-3 pt-1">
@@ -2854,7 +3095,7 @@ export default function App() {
       </main>
 
       {/* ======================================================================
-          STICKY MULTI-SELECT ACTION BAR (WHEN >= 1 TRIP SELECTED IN SUMMARY)
+          STICKY MULTI-SELECT ACTION BAR
          ====================================================================== */}
       {selectedTripsList.length > 0 && (
         <div className="fixed bottom-16 md:bottom-4 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-full sm:max-w-2xl z-40 print:hidden">
@@ -2893,7 +3134,7 @@ export default function App() {
       )}
 
       {/* ======================================================================
-          FIXED BOTTOM MOBILE NAVIGATION BAR (5 TABS)
+          FIXED BOTTOM MOBILE NAVIGATION BAR
          ====================================================================== */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-white border-t border-slate-200 grid grid-cols-5 py-1.5 shadow-lg print:hidden">
         {NAV_TABS.map((tab) => {
@@ -2916,6 +3157,317 @@ export default function App() {
           );
         })}
       </nav>
+
+      {/* ======================================================================
+          EDIT TRIP MODAL
+         ====================================================================== */}
+      {editingTrip && editForm && (
+        <div className="fixed inset-0 bg-slate-950/60 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto print:hidden">
+          <div className="bg-white rounded-2xl max-w-xl w-full p-4 sm:p-6 shadow-xl space-y-4 my-auto">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-bold text-base text-slate-900">
+                  Edit Trip {editingTrip.biltyNo ? `(LR: ${editingTrip.biltyNo})` : ''}
+                </h3>
+                {editingTrip.billNo && (
+                  <p className="text-[11px] text-amber-700 font-medium mt-0.5">
+                    Linked to {editingTrip.billNo} — regenerate the Drive PDF if amounts change.
+                  </p>
+                )}
+              </div>
+              <button
+                onClick={() => {
+                  setEditingTrip(null);
+                  setEditForm(null);
+                }}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditTrip} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Trip Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={editForm.tripDate}
+                    onChange={(e) => setEditForm({ ...editForm, tripDate: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Client Name *
+                  </label>
+                  <select
+                    value={editForm.clientName}
+                    onChange={(e) => setEditForm({ ...editForm, clientName: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                  >
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Bilty / LR No. *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editForm.biltyNo}
+                    onChange={(e) => setEditForm({ ...editForm, biltyNo: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Party Invoice No.
+                  </label>
+                  <input
+                    type="text"
+                    value={editForm.partyInvoiceNo}
+                    onChange={(e) => setEditForm({ ...editForm, partyInvoiceNo: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Vehicle No. *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editForm.vehicleNo}
+                    onChange={(e) =>
+                      setEditForm({ ...editForm, vehicleNo: e.target.value.toUpperCase() })
+                    }
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono uppercase"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">From *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editForm.from}
+                    onChange={(e) => setEditForm({ ...editForm, from: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">To *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editForm.to}
+                    onChange={(e) => setEditForm({ ...editForm, to: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Material *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editForm.material}
+                    onChange={(e) => setEditForm({ ...editForm, material: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Weight (MT) *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={editForm.weightMt}
+                    onChange={(e) => setEditForm({ ...editForm, weightMt: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Rate (₹/MT) *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="1"
+                    required
+                    value={editForm.ratePerMt}
+                    onChange={(e) => setEditForm({ ...editForm, ratePerMt: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    GST Rate (%)
+                  </label>
+                  <select
+                    value={editForm.gstRate}
+                    onChange={(e) => setEditForm({ ...editForm, gstRate: Number(e.target.value) })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                  >
+                    {GST_SLABS.map((slab) => (
+                      <option key={slab} value={slab}>
+                        {slab}%
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Status</label>
+                  <select
+                    value={editForm.paymentStatus}
+                    onChange={(e) =>
+                      setEditForm({
+                        ...editForm,
+                        paymentStatus: e.target.value as 'Unpaid' | 'Paid'
+                      })
+                    }
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="Unpaid">Unpaid</option>
+                    <option value="Paid">Paid</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {ENCLOSURE_OPTIONS.map((opt) => {
+                  const checked = editForm.enclosures[opt.key];
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() =>
+                        setEditForm({
+                          ...editForm,
+                          enclosures: { ...editForm.enclosures, [opt.key]: !checked }
+                        })
+                      }
+                      className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition ${
+                        checked
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-slate-50 text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      {checked ? (
+                        <CheckSquare className="w-3 h-3 text-amber-400" />
+                      ) : (
+                        <Square className="w-3 h-3 text-slate-400" />
+                      )}
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {editPreviewCalc && (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 flex flex-wrap justify-between gap-2 text-xs font-mono">
+                  <span>Base: ₹{formatINR(editPreviewCalc.baseFreight)}</span>
+                  <span>
+                    GST ({editForm.gstRate}%): ₹{formatINR(editPreviewCalc.totalGst)}
+                  </span>
+                  <span className="font-bold text-slate-900">
+                    Total: ₹{formatINR(editPreviewCalc.payableTotal)}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingTrip(null);
+                    setEditForm(null);
+                  }}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isUpdatingTrip}
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold"
+                >
+                  {isUpdatingTrip ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================================
+          DELETE TRIP CONFIRMATION MODAL
+         ====================================================================== */}
+      {deletingTrip && (
+        <div className="fixed inset-0 bg-slate-950/60 z-50 flex items-center justify-center p-4 print:hidden">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-full bg-rose-100 text-rose-700 shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-bold text-base text-slate-900">Delete Trip Entry?</h3>
+                <p className="text-xs text-slate-600">
+                  Remove <strong>LR {deletingTrip.biltyNo || deletingTrip.id}</strong> (
+                  {deletingTrip.clientName}, ₹{formatINR(deletingTrip.baseFreight)}) from the app
+                  and clear its row in Google Sheets?
+                </p>
+                {deletingTrip.billNo && (
+                  <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-1">
+                    Warning: This trip belongs to <strong>{deletingTrip.billNo}</strong>. Deleting
+                    it will change the consolidated invoice total.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeletingTrip(null)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingTrip}
+                onClick={handleConfirmDeleteTrip}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+              >
+                {isDeletingTrip ? 'Deleting...' : 'Delete Trip'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ======================================================================
           QUICK ADD CLIENT MODAL
