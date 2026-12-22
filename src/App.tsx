@@ -276,7 +276,7 @@ function getEnclosureSummary(enc: Enclosures): string {
 // ============================================================================
 // DEFAULT EMPTY STATE & SETTINGS
 // ============================================================================
-const INITIAL_CLIENTS: Client[] = [];
+// const INITIAL_CLIENTS: Client[] = [];
 const INITIAL_TRIPS: TripEntry[] = [];
 
 const getEnvVar = (viteValue: string | undefined, processKey: string, fallback = ''): string => {
