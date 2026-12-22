@@ -215,8 +215,8 @@ function formatINR(val: number): string {
 }
 
 /**
- * Calculates Base Freight and GST (CGST/SGST for intra-state 08, IGST otherwise).
- * Grand Total Payable = Base Freight + Total GST.
+- Calculates Base Freight and GST (CGST/SGST for intra-state 08, IGST otherwise).
+- Grand Total Payable = Base Freight + Total GST.
  */
 function calculateFreightAndGst(
   weightMt: number,
@@ -355,8 +355,6 @@ export default function App() {
     }
   });
 
-
-
   useEffect(() => {
     try {
       localStorage.setItem('svl_settings_v3', JSON.stringify(settings));
@@ -373,6 +371,12 @@ export default function App() {
     const firstBilled = INITIAL_TRIPS.find((t) => t.billNo);
     return firstBilled ? firstBilled.billNo : '';
   });
+
+  // Editable Invoice Date (for generating new invoices & overriding print date)
+  const [pendingInvoiceDate, setPendingInvoiceDate] = useState<string>(
+    () => new Date().toISOString().split('T')[0]
+  );
+  const [customInvoiceDates, setCustomInvoiceDates] = useState<Record<string, string>>({});
 
   // Toast Notification
   const [toast, setToast] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(
@@ -435,7 +439,6 @@ export default function App() {
       syncFromGoogleSheet(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-
   }, []);
 
   // ==========================================================================
@@ -714,6 +717,11 @@ export default function App() {
     const found = distinctBills.find((b) => b.billNo === activeInvoiceBillNo);
     return found || distinctBills[0];
   }, [distinctBills, activeInvoiceBillNo]);
+
+  const displayedInvoiceDate = activeConsolidatedInvoice
+    ? customInvoiceDates[activeConsolidatedInvoice.billNo] ||
+      activeConsolidatedInvoice.invoiceDate
+    : pendingInvoiceDate;
 
   const invoiceTotalsBreakdown = useMemo(() => {
     if (!activeConsolidatedInvoice) return null;
@@ -1146,7 +1154,6 @@ export default function App() {
   };
 
   // Save Edited Trip (Summary tab)
-  // Save Edited Trip (Summary tab)
   const handleSaveEditTrip = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingTrip || !editForm) return;
@@ -1268,7 +1275,7 @@ export default function App() {
     if (selectedTripsList.length === 0 || !lockedSelectionClient) return;
 
     const newBillNo = getNextBillNumber(trips);
-    const invDate = new Date().toISOString().split('T')[0];
+    const invDate = pendingInvoiceDate || new Date().toISOString().split('T')[0];
 
     setIsGeneratingInvoice(true);
     let drivePdfUrl = '';
@@ -1355,6 +1362,7 @@ export default function App() {
       )
     );
 
+    setCustomInvoiceDates((prev) => ({ ...prev, [newBillNo]: invDate }));
     setActiveInvoiceBillNo(newBillNo);
     setSelectedTripIds([]);
     setIsGeneratingInvoice(false);
@@ -1443,7 +1451,7 @@ export default function App() {
     const text =
       `*${SELLER_INFO.tradeName}*\n` +
       `Consolidated Tax Invoice: *${activeConsolidatedInvoice.billNo}*\n` +
-      `Date: ${activeConsolidatedInvoice.invoiceDate}\n` +
+      `Date: ${displayedInvoiceDate}\n` +
       `Client: ${activeConsolidatedInvoice.clientName}\n` +
       `Trips Included: ${activeConsolidatedInvoice.trips.length}\n` +
       `Grand Total Payable (Incl. GST): *₹${formatINR(invoiceTotalsBreakdown.grandTotalPayable)}*\n` +
@@ -2653,6 +2661,25 @@ export default function App() {
                 )}
               </div>
 
+              {activeConsolidatedInvoice && (
+                <div className="shrink-0">
+                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                    Invoice Date
+                  </label>
+                  <input
+                    type="date"
+                    value={displayedInvoiceDate}
+                    onChange={(e) =>
+                      setCustomInvoiceDates((prev) => ({
+                        ...prev,
+                        [activeConsolidatedInvoice.billNo]: e.target.value
+                      }))
+                    }
+                    className="w-full sm:w-auto rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono bg-white focus:ring-2 focus:ring-amber-500 outline-none"
+                  />
+                </div>
+              )}
+
               {activeConsolidatedInvoice && invoiceTotalsBreakdown && (
                 <div className="flex flex-wrap items-center gap-2 shrink-0 sm:self-end">
                   <button
@@ -2756,7 +2783,7 @@ export default function App() {
 
                       <span className="text-slate-500 font-semibold">Invoice Date:</span>
                       <span className="font-semibold">
-                        {activeConsolidatedInvoice.invoiceDate}
+                        {displayedInvoiceDate}
                       </span>
 
                       <span className="text-slate-500 font-semibold">Trips / Bilties:</span>
@@ -3150,6 +3177,13 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              <input
+                type="date"
+                value={pendingInvoiceDate}
+                onChange={(e) => setPendingInvoiceDate(e.target.value)}
+                title="Invoice Date"
+                className="px-2.5 py-2 rounded-xl bg-slate-800 border border-slate-600 text-white text-xs font-mono outline-none focus:border-amber-400"
+              />
               <button
                 type="button"
                 onClick={() => setSelectedTripIds([])}
