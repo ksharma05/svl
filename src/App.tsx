@@ -355,7 +355,7 @@ export default function App() {
     }
   });
 
-  
+
 
   useEffect(() => {
     try {
@@ -386,56 +386,56 @@ export default function App() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [isPushingLocal, setIsPushingLocal] = useState(false);
   const applyTripsFromServer = (rawTrips: any[]) => {
-  const normalized: TripEntry[] = rawTrips
-    .filter((item) => item && (item.clientName || item.biltyNo || Number(item.weightMt) > 0))
-    .map((item: any, idx: number) => {
-      const weightMt = Number(item.weightMt ?? item.weight ?? 0);
-      const ratePerMt = Number(item.ratePerMt ?? item.rate ?? 0);
-      const baseFreight =
-        Number(item.baseFreight) ||
-        Math.round((weightMt * ratePerMt + Number.EPSILON) * 100) / 100;
-      const clientName = String(item.clientName || '').trim();
-      return {
-        id: item.id || `row-${item.rowIndex || idx + 2}`,
-        sheetRow: Number(item.sheetRow ?? item.rowIndex) || undefined,
-        billNo: String(item.billNo || '').trim(),
-        invoiceDate: String(item.invoiceDate || item.date || item.tripDate || '').trim(),
-        tripDate: String(item.tripDate || item.date || '').trim(),
-        clientName,
-        biltyNo: String(item.biltyNo || '').trim(),
-        partyInvoiceNo: String(item.partyInvoiceNo || '').trim(),
-        vehicleNo: String(item.vehicleNo || '').trim(),
-        from: String(item.from || '').trim(),
-        to: String(item.to || '').trim(),
-        material: String(item.material || '').trim(),
-        weightMt,
-        ratePerMt,
-        gstRate:
-          item.gstRate !== undefined && item.gstRate !== ''
-            ? Number(item.gstRate)
-            : settings.defaultGstRate,
-        paymentStatus: item.paymentStatus === 'Paid' ? 'Paid' : 'Unpaid',
-        enclosures: {
-          bilty: Boolean(item.enclosures?.bilty),
-          invoice: Boolean(item.enclosures?.invoice),
-          materialReceived: Boolean(item.enclosures?.materialReceived),
-          fastag: Boolean(item.enclosures?.fastag),
-          rcCopy: Boolean(item.enclosures?.rcCopy)
-        },
-        baseFreight,
-        clientStateCode: String(item.clientStateCode || '08').padStart(2, '0'),
-        pdfLink: String(item.pdfLink || '').trim() || undefined
-      };
-    });
-  setTrips(normalized);
-};
+    const normalized: TripEntry[] = rawTrips
+      .filter((item) => item && (item.clientName || item.biltyNo || Number(item.weightMt) > 0))
+      .map((item: any, idx: number) => {
+        const weightMt = Number(item.weightMt ?? item.weight ?? 0);
+        const ratePerMt = Number(item.ratePerMt ?? item.rate ?? 0);
+        const baseFreight =
+          Number(item.baseFreight) ||
+          Math.round((weightMt * ratePerMt + Number.EPSILON) * 100) / 100;
+        const clientName = String(item.clientName || '').trim();
+        return {
+          id: item.id || `row-${item.rowIndex || idx + 2}`,
+          sheetRow: Number(item.sheetRow ?? item.rowIndex) || undefined,
+          billNo: String(item.billNo || '').trim(),
+          invoiceDate: String(item.invoiceDate || item.date || item.tripDate || '').trim(),
+          tripDate: String(item.tripDate || item.date || '').trim(),
+          clientName,
+          biltyNo: String(item.biltyNo || '').trim(),
+          partyInvoiceNo: String(item.partyInvoiceNo || '').trim(),
+          vehicleNo: String(item.vehicleNo || '').trim(),
+          from: String(item.from || '').trim(),
+          to: String(item.to || '').trim(),
+          material: String(item.material || '').trim(),
+          weightMt,
+          ratePerMt,
+          gstRate:
+            item.gstRate !== undefined && item.gstRate !== ''
+              ? Number(item.gstRate)
+              : settings.defaultGstRate,
+          paymentStatus: item.paymentStatus === 'Paid' ? 'Paid' : 'Unpaid',
+          enclosures: {
+            bilty: Boolean(item.enclosures?.bilty),
+            invoice: Boolean(item.enclosures?.invoice),
+            materialReceived: Boolean(item.enclosures?.materialReceived),
+            fastag: Boolean(item.enclosures?.fastag),
+            rcCopy: Boolean(item.enclosures?.rcCopy)
+          },
+          baseFreight,
+          clientStateCode: String(item.clientStateCode || '08').padStart(2, '0'),
+          pdfLink: String(item.pdfLink || '').trim() || undefined
+        };
+      });
+    setTrips(normalized);
+  };
   // Automatically pull live Clients & Trips from Google Sheet on app load if configured
   useEffect(() => {
     if (settings.apiUrl.trim()) {
       syncFromGoogleSheet(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-   
+
   }, []);
 
   // ==========================================================================
@@ -869,19 +869,19 @@ export default function App() {
           const encArr = Array.isArray(item.enclosures) ? item.enclosures : null;
           const encObj: Enclosures = encArr
             ? {
-                bilty: encArr.includes('Bilty'),
-                invoice: encArr.includes('Invoice'),
-                materialReceived: encArr.includes('Material Received Copy'),
-                fastag: encArr.includes('FASTag Statement'),
-                rcCopy: encArr.includes('RC Copy')
-              }
+              bilty: encArr.includes('Bilty'),
+              invoice: encArr.includes('Invoice'),
+              materialReceived: encArr.includes('Material Received Copy'),
+              fastag: encArr.includes('FASTag Statement'),
+              rcCopy: encArr.includes('RC Copy')
+            }
             : {
-                bilty: Boolean(item.enclosures?.bilty),
-                invoice: Boolean(item.enclosures?.invoice),
-                materialReceived: Boolean(item.enclosures?.materialReceived),
-                fastag: Boolean(item.enclosures?.fastag),
-                rcCopy: Boolean(item.enclosures?.rcCopy)
-              };
+              bilty: Boolean(item.enclosures?.bilty),
+              invoice: Boolean(item.enclosures?.invoice),
+              materialReceived: Boolean(item.enclosures?.materialReceived),
+              fastag: Boolean(item.enclosures?.fastag),
+              rcCopy: Boolean(item.enclosures?.rcCopy)
+            };
           const matchedClient = (data.clients || clients).find(
             (c: Client) => c.name === clientName
           );
@@ -989,7 +989,7 @@ export default function App() {
           remoteTrips.some(
             (rt) =>
               String(rt.clientName || '').trim().toLowerCase() ===
-                localTrip.clientName.trim().toLowerCase() &&
+              localTrip.clientName.trim().toLowerCase() &&
               String(rt.biltyNo || '').trim() === localTrip.biltyNo.trim() &&
               String(rt.tripDate || rt.date || '').trim() === localTrip.tripDate.trim()
           );
@@ -1066,7 +1066,7 @@ export default function App() {
     }
   };
 
- // Log Trip adds ONLY to Summary/Ledger (NO Bill # yet)
+  // Log Trip adds ONLY to Summary/Ledger (NO Bill # yet)
   const handleLogTripOnly = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedClientName) {
@@ -1146,7 +1146,7 @@ export default function App() {
   };
 
   // Save Edited Trip (Summary tab)
- // Save Edited Trip (Summary tab)
+  // Save Edited Trip (Summary tab)
   const handleSaveEditTrip = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingTrip || !editForm) return;
@@ -1227,7 +1227,7 @@ export default function App() {
     }
   };
 
- // Confirm & Delete Trip (Summary tab)
+  // Confirm & Delete Trip (Summary tab)
   const handleConfirmDeleteTrip = async () => {
     if (!deletingTrip) return;
     if (!settings.apiUrl.trim()) {
@@ -1345,12 +1345,12 @@ export default function App() {
       prev.map((t) =>
         selectedTripIds.includes(t.id)
           ? {
-              ...t,
-              sheetRow: updatedSheetRows[t.id] || t.sheetRow,
-              billNo: newBillNo,
-              invoiceDate: invDate,
-              pdfLink: drivePdfUrl || t.pdfLink
-            }
+            ...t,
+            sheetRow: updatedSheetRows[t.id] || t.sheetRow,
+            billNo: newBillNo,
+            invoiceDate: invDate,
+            pdfLink: drivePdfUrl || t.pdfLink
+          }
           : t
       )
     );
@@ -1407,7 +1407,7 @@ export default function App() {
     setShowQuickClientModal(false);
   };
 
- const togglePaymentStatus = async (trip: TripEntry) => {
+  const togglePaymentStatus = async (trip: TripEntry) => {
     if (!settings.apiUrl.trim()) {
       showToast('error', 'Set your Apps Script Web App URL in Settings first.');
       return;
@@ -1469,7 +1469,22 @@ export default function App() {
         @media print {
           @page {
             size: A4 portrait;
-            margin: 10mm;
+            margin: 10mm 10mm 14mm 10mm;
+
+            /* Hide browser date, title, and URL */
+            @top-left { content: none; }
+            @top-center { content: none; }
+            @top-right { content: none; }
+            @bottom-left { content: none; }
+            @bottom-center { content: none; }
+
+            /* Keep only the page number */
+            @bottom-right {
+              content: "Page " counter(page) " of " counter(pages);
+              font-family: ui-sans-serif, system-ui, sans-serif;
+              font-size: 9px;
+              color: #475569;
+            }
           }
           body {
             background: white !important;
@@ -1517,17 +1532,15 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('settings')}
-              className={`inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full font-medium transition ${
-                settings.apiUrl.trim()
+              className={`inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full font-medium transition ${settings.apiUrl.trim()
                   ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/30'
                   : 'bg-amber-500/20 text-amber-300 border border-amber-500/30 hover:bg-amber-500/30'
-              }`}
+                }`}
               title="Configure Google Sheet Connection"
             >
               <span
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  settings.apiUrl.trim() ? 'bg-emerald-400' : 'bg-amber-400'
-                }`}
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${settings.apiUrl.trim() ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
               />
               <span className="hidden sm:inline">
                 {settings.apiUrl.trim()
@@ -1562,11 +1575,10 @@ export default function App() {
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition ${
-                    active
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition ${active
                       ? 'bg-amber-500 text-slate-950 shadow-sm'
                       : 'text-slate-300 hover:bg-slate-700/70'
-                  }`}
+                    }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
                   {tab.label}
@@ -1586,11 +1598,10 @@ export default function App() {
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition ${
-                    active
+                  className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition ${active
                       ? 'border-amber-400 text-amber-400 bg-slate-900/50'
                       : 'border-transparent text-slate-300 hover:text-white'
-                  }`}
+                    }`}
                 >
                   <Icon className="w-4 h-4" />
                   {tab.label}
@@ -1605,13 +1616,12 @@ export default function App() {
       {toast && (
         <div className="fixed top-24 md:top-16 right-3 left-3 sm:left-auto z-50 sm:max-w-sm print:hidden">
           <div
-            className={`flex items-start gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs sm:text-sm font-medium ${
-              toast.type === 'success'
+            className={`flex items-start gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs sm:text-sm font-medium ${toast.type === 'success'
                 ? 'bg-emerald-900 text-white border-emerald-700'
                 : toast.type === 'error'
-                ? 'bg-rose-900 text-white border-rose-700'
-                : 'bg-slate-900 text-white border-slate-700'
-            }`}
+                  ? 'bg-rose-900 text-white border-rose-700'
+                  : 'bg-slate-900 text-white border-slate-700'
+              }`}
           >
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{toast.message}</span>
@@ -1892,11 +1902,10 @@ export default function App() {
                         onClick={() =>
                           setEnclosures((prev) => ({ ...prev, [opt.key]: !prev[opt.key] }))
                         }
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
-                          checked
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition ${checked
                             ? 'bg-slate-900 text-white border-slate-900'
                             : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                        }`}
+                          }`}
                       >
                         {checked ? (
                           <CheckSquare className="w-3.5 h-3.5 text-amber-400" />
@@ -1928,11 +1937,10 @@ export default function App() {
                     Live Trip Freight Preview
                   </span>
                   <span
-                    className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold ${
-                      liveTripCalc.isIntraState
+                    className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold ${liveTripCalc.isIntraState
                         ? 'bg-emerald-500/20 text-emerald-300'
                         : 'bg-sky-500/20 text-sky-300'
-                    }`}
+                      }`}
                   >
                     {liveTripCalc.isIntraState
                       ? 'Intra-State (08)'
@@ -2336,13 +2344,12 @@ export default function App() {
                     <div
                       key={t.id}
                       onClick={() => !isDisabled && toggleSelectTrip(t)}
-                      className={`rounded-xl border p-3.5 space-y-2.5 transition ${
-                        isChecked
+                      className={`rounded-xl border p-3.5 space-y-2.5 transition ${isChecked
                           ? 'border-amber-500 bg-amber-50/60 ring-1 ring-amber-500'
                           : isDisabled
-                          ? 'border-slate-200 bg-slate-100/70 opacity-60'
-                          : 'border-slate-200 bg-slate-50/60'
-                      }`}
+                            ? 'border-slate-200 bg-slate-100/70 opacity-60'
+                            : 'border-slate-200 bg-slate-50/60'
+                        }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-start gap-2.5">
@@ -2394,11 +2401,10 @@ export default function App() {
                             e.stopPropagation();
                             togglePaymentStatus(t);
                           }}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold shrink-0 ${
-                            t.paymentStatus === 'Paid'
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold shrink-0 ${t.paymentStatus === 'Paid'
                               ? 'bg-emerald-100 text-emerald-800'
                               : 'bg-amber-100 text-amber-800'
-                          }`}
+                            }`}
                         >
                           {t.paymentStatus === 'Paid' ? (
                             <CheckCircle2 className="w-3.5 h-3.5" />
@@ -2485,13 +2491,12 @@ export default function App() {
                         <tr
                           key={t.id}
                           onClick={() => !isDisabled && toggleSelectTrip(t)}
-                          className={`transition cursor-pointer ${
-                            isChecked
+                          className={`transition cursor-pointer ${isChecked
                               ? 'bg-amber-50/80'
                               : isDisabled
-                              ? 'bg-slate-50/50 opacity-55 cursor-not-allowed'
-                              : 'hover:bg-slate-50'
-                          }`}
+                                ? 'bg-slate-50/50 opacity-55 cursor-not-allowed'
+                                : 'hover:bg-slate-50'
+                            }`}
                         >
                           <td className="px-3 py-3 text-center">
                             <button
@@ -2564,11 +2569,10 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => togglePaymentStatus(t)}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold transition ${
-                                t.paymentStatus === 'Paid'
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold transition ${t.paymentStatus === 'Paid'
                                   ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
                                   : 'bg-amber-100 text-amber-800 hover:bg-amber-200'
-                              }`}
+                                }`}
                             >
                               {t.paymentStatus === 'Paid' ? (
                                 <CheckCircle2 className="w-3.5 h-3.5" />
@@ -2969,11 +2973,10 @@ export default function App() {
                   </p>
                 </div>
                 <span
-                  className={`text-xs px-2.5 py-1 rounded-full font-semibold ${
-                    settings.apiUrl
+                  className={`text-xs px-2.5 py-1 rounded-full font-semibold ${settings.apiUrl
                       ? 'bg-emerald-100 text-emerald-800'
                       : 'bg-amber-100 text-amber-800'
-                  }`}
+                    }`}
                 >
                   {settings.apiUrl ? 'Connected' : 'Not Configured'}
                 </span>
@@ -3182,9 +3185,8 @@ export default function App() {
                 setActiveTab(tab.id);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              className={`flex flex-col items-center justify-center py-1 px-1 text-[11px] font-semibold transition ${
-                active ? 'text-amber-600' : 'text-slate-500 hover:text-slate-800'
-              }`}
+              className={`flex flex-col items-center justify-center py-1 px-1 text-[11px] font-semibold transition ${active ? 'text-amber-600' : 'text-slate-500 hover:text-slate-800'
+                }`}
             >
               <Icon className={`w-5 h-5 mb-0.5 ${active ? 'text-amber-600' : 'text-slate-500'}`} />
               <span className="truncate max-w-full">{tab.label}</span>
@@ -3404,11 +3406,10 @@ export default function App() {
                           enclosures: { ...editForm.enclosures, [opt.key]: !checked }
                         })
                       }
-                      className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition ${
-                        checked
+                      className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition ${checked
                           ? 'bg-slate-900 text-white border-slate-900'
                           : 'bg-slate-50 text-slate-600 border-slate-200'
-                      }`}
+                        }`}
                     >
                       {checked ? (
                         <CheckSquare className="w-3 h-3 text-amber-400" />
