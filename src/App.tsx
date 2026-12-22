@@ -2715,9 +2715,9 @@ export default function App() {
                       <p>
                         <strong>State:</strong> {SELLER_INFO.state} ({SELLER_INFO.stateCode})
                       </p>
-                      <p className="text-[10px] font-sans font-bold uppercase text-slate-800">
+                      {/* <p className="text-[10px] font-sans font-bold uppercase text-slate-800">
                         Tax Payable on Reverse Charge: No
-                      </p>
+                      </p> */}
                     </div>
                   </div>
 
@@ -2888,10 +2888,10 @@ export default function App() {
                             </span>
                           </div>
                         )}
-                        <p className="text-[10px] italic text-slate-600 pt-0.5">
+                        {/* <p className="text-[10px] italic text-slate-600 pt-0.5">
                           Declaration: We will not claim any Input Tax Credit (ITC) for the GST
                           amount charged in this invoice.
-                        </p>
+                        </p> */}
                       </div>
 
                       <div className="flex justify-between px-3 py-2.5 bg-slate-100 font-extrabold text-sm">
